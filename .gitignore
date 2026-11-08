@@ -1,0 +1,29 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Local runtime device database & exports (contains personal MAC/IP network data)
+devices.json
+*.json.tmp
+devices_export.csv
+devices_export.json
+
+# Scratch / IDE / OS files
+task.md
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
