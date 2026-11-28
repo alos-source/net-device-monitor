@@ -19,6 +19,7 @@ devices.json
 *.json.tmp
 devices_export.csv
 devices_export.json
+device_monitor.log*
 
 # Scratch / IDE / OS files
 task.md

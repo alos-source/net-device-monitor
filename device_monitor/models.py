@@ -186,19 +186,67 @@ class AppSettings:
     selected_mac: str = ""
     window_geometry: str = "1340x820"
     window_maximized: bool = False
+    nav_collapsed: bool = False
+    hidden_columns: list[str] = field(default_factory=list)
+    history_search_query: str = ""
+    history_type_filter: str = "ALL"
+    history_sort_col: str = "time"
+    history_sort_desc: bool = True
+    history_hidden_columns: list[str] = field(default_factory=list)
+    environment: str = "Home"
+    last_export_dir: str = ""
+    last_import_dir: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> AppSettings:
+    def from_dict(cls, data: Any) -> AppSettings:
+        if not isinstance(data, dict):
+            return cls()
         raw_ports = data.get("ports", DEFAULT_PORTS)
-        ports = sorted({int(p) for p in raw_ports if 1 <= int(p) <= 65535})
-        if not ports:
-            ports = list(DEFAULT_PORTS)
+        ports: list[int] = []
+        if isinstance(raw_ports, list):
+            for p in raw_ports:
+                try:
+                    val = int(p)
+                    if 1 <= val <= 65535:
+                        ports.append(val)
+                except (TypeError, ValueError):
+                    continue
+        ports = sorted(set(ports)) if ports else list(DEFAULT_PORTS)
+
+        try:
+            scan_interval_sec = max(15, int(data.get("scan_interval_sec", 300)))
+        except (TypeError, ValueError):
+            scan_interval_sec = 300
+
+        raw_hidden = data.get("hidden_columns", [])
+        hidden_columns = (
+            [str(c) for c in raw_hidden if str(c).strip()]
+            if isinstance(raw_hidden, list)
+            else []
+        )
+        raw_hist_hidden = data.get("history_hidden_columns", [])
+        history_hidden_columns = (
+            [str(c) for c in raw_hist_hidden if str(c).strip()]
+            if isinstance(raw_hist_hidden, list)
+            else []
+        )
+        raw_env = str(data.get("environment", "Home") or "Home").strip().lower()
+        env_map = {
+            "home": "Home",
+            "local": "Home",
+            "prod": "Home",
+            "lab": "Lab",
+            "test": "Lab",
+            "office": "Office",
+        }
+        environment = env_map.get(raw_env, "Home")
+
         return cls(
             ports=ports,
-            scan_interval_sec=max(15, int(data.get("scan_interval_sec", 300))),
+            scan_interval_sec=scan_interval_sec,
             auto_scan_enabled=bool(data.get("auto_scan_enabled", False)),
             toast_notifications=bool(data.get("toast_notifications", True)),
             notify_unsaved_devices=bool(data.get("notify_unsaved_devices", True)),
@@ -212,5 +260,15 @@ class AppSettings:
             selected_mac=str(data.get("selected_mac", "")),
             window_geometry=str(data.get("window_geometry", "1340x820") or "1340x820"),
             window_maximized=bool(data.get("window_maximized", False)),
+            nav_collapsed=bool(data.get("nav_collapsed", False)),
+            hidden_columns=hidden_columns,
+            history_search_query=str(data.get("history_search_query", "")),
+            history_type_filter=str(data.get("history_type_filter", "ALL") or "ALL"),
+            history_sort_col=str(data.get("history_sort_col", "time") or "time"),
+            history_sort_desc=bool(data.get("history_sort_desc", True)),
+            history_hidden_columns=history_hidden_columns,
+            environment=environment,
+            last_export_dir=str(data.get("last_export_dir", "") or "").strip(),
+            last_import_dir=str(data.get("last_import_dir", "") or "").strip(),
         )
 

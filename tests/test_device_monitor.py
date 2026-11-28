@@ -314,6 +314,311 @@ Ethernet adapter Ethernet 2:
             self.assertIn("DHCP_CHANGED", types2)
             self.assertIn("DHCP_CONFLICT", types2)
 
+    def test_build_info_and_startup_logging(self) -> None:
+        from device_monitor.build_info import configure_logging, get_build_info
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_file = Path(tmpdir) / "app.log"
+            info = get_build_info(tk_version="8.6.13", log_path=log_file)
+            self.assertIn(f"v{info.version}", info.status_bar_text)
+            self.assertIn("Build ", info.status_bar_text)
+            self.assertIn(info.git_commit, info.status_bar_text)
+            self.assertIn(info.environment, {"Home", "Lab", "Office"})
+
+            sys_text = info.format_system_info()
+            self.assertIn(info.python_version, sys_text)
+            self.assertIn(info.build_number, sys_text)
+            self.assertIn("8.6.13", sys_text)
+
+            logger = configure_logging(info, log_path=log_file)
+            for handler in list(logger.handlers):
+                handler.flush()
+                if getattr(handler, "baseFilename", "") == str(log_file.resolve()):
+                    handler.close()
+                    logger.removeHandler(handler)
+
+            log_content = log_file.read_text(encoding="utf-8")
+            self.assertIn("Startup |", log_content)
+            self.assertIn(info.status_bar_text, log_content)
+            self.assertIn(f"Python={info.python_version}", log_content)
+
+    def test_win11_ui_layout_status_bar_and_inline_validation(self) -> None:
+        import tkinter as tk
+        from device_monitor.gui import DeviceMonitorApp, STATUS_BAR_HEIGHT
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_file = Path(tmpdir) / "ui_audit.json"
+            db = DeviceDatabase(db_file)
+            root = tk.Tk()
+            root.withdraw()
+            app = DeviceMonitorApp(root, db)
+
+            # 1. Status bar height (24-28px) and build info copy-to-clipboard
+            self.assertGreaterEqual(STATUS_BAR_HEIGHT, 24)
+            self.assertLessEqual(STATUS_BAR_HEIGHT, 28)
+            self.assertEqual(
+                app.build_info_label.cget("text"), app.build_info.status_bar_text
+            )
+            app._copy_build_info()
+            clip = root.clipboard_get()
+            self.assertIn(app.build_info.python_version, clip)
+            self.assertIn(app.build_info.build_number, clip)
+
+            # 2. Collapsible left navigation rail & view switching (with active accent indicator)
+            self.assertFalse(app._nav_collapsed)
+            self.assertEqual(
+                app._nav_indicators["devices"].cget("bg"), app._nav_palette["accent"]
+            )
+            self.assertEqual(
+                app._nav_buttons["devices"].cget("bg"), app._nav_palette["active_bg"]
+            )
+            app._toggle_navigation()
+            self.assertTrue(app._nav_collapsed)
+            app._switch_view("settings")
+            self.assertEqual(app._active_view, "settings")
+            self.assertEqual(
+                app._nav_indicators["settings"].cget("bg"), app._nav_palette["accent"]
+            )
+            self.assertEqual(
+                app._nav_indicators["devices"].cget("bg"), app._nav_palette["rail_bg"]
+            )
+            app._switch_view("about")
+            self.assertEqual(app._active_view, "about")
+            self.assertEqual(
+                app._nav_indicators["about"].cget("bg"), app._nav_palette["accent"]
+            )
+
+            # 3. Inline validation for form fields, subnet, and ports (no modal popups)
+            app._prepare_new_device_form()
+            app.edit_name_var.set("")
+            app.edit_mac_var.set("invalid-mac")
+            app.edit_ip_var.set("999.999.1.1")
+            app._save_device_from_form()
+            self.assertTrue(app.name_error_var.get())
+            self.assertTrue(app.mac_error_var.get())
+            self.assertTrue(app.ip_error_var.get())
+
+            app.subnet_var.set("not-a-subnet")
+            app.start_network_scan()
+            self.assertTrue(app.subnet_error_var.get())
+            self.assertFalse(app._is_scanning)
+
+            app.ports_var.set("80, 99999, abc")
+            app._apply_ports_from_settings()
+            self.assertTrue(app.ports_error_var.get())
+
+            # 4. Column visibility toggling & persistence
+            app._column_vars["vendor"].set(False)
+            app._toggle_column_visibility("vendor")
+            app._column_vars["web"].set(False)
+            app._toggle_column_visibility("web")
+            displayed = tuple(app.tree.cget("displaycolumns"))
+            self.assertNotIn("vendor", displayed)
+            self.assertNotIn("web", displayed)
+            self.assertIn("name", displayed)
+
+            # Attempting to hide the last remaining column must be prevented
+            for col in list(app._column_vars.keys()):
+                if col != "name":
+                    app._column_vars[col].set(False)
+            app._column_vars["name"].set(False)
+            app._toggle_column_visibility("name")
+            self.assertTrue(app._column_vars["name"].get())
+
+            # Restore all, then hide just 'vendor' and 'ports' to test persistence
+            app._show_all_columns()
+            self.assertEqual(len(app.tree.cget("displaycolumns")), len(app._column_vars))
+            app._column_vars["vendor"].set(False)
+            app._toggle_column_visibility("vendor")
+            app._column_vars["ports"].set(False)
+            app._toggle_column_visibility("ports")
+
+            # 5. History table filtering, sorting, and column hiding
+            from device_monitor.models import ChangeEvent
+
+            db.history.extend(
+                [
+                    ChangeEvent(
+                        timestamp="2026-11-28 10:00:00",
+                        mac="AA:BB:CC:DD:EE:01",
+                        device_name="Alpha NAS",
+                        change_type="IP_CHANGED",
+                        old_value="192.168.1.10",
+                        new_value="192.168.1.20",
+                        description="Alpha NAS IP changed",
+                    ),
+                    ChangeEvent(
+                        timestamp="2026-11-28 11:00:00",
+                        mac="AA:BB:CC:DD:EE:02",
+                        device_name="Beta Router",
+                        change_type="PORTS_CHANGED",
+                        old_value="80",
+                        new_value="80, 443",
+                        description="Beta Router ports changed",
+                    ),
+                ]
+            )
+            app._refresh_history_table()
+            self.assertEqual(len(app.hist_tree.get_children()), 2)
+
+            # Filter by type
+            app.hist_type_var.set("IP_CHANGED")
+            app._on_history_filter_changed()
+            self.assertEqual(len(app.hist_tree.get_children()), 1)
+
+            # Filter by search query
+            app.hist_type_var.set("ALL")
+            app.hist_search_var.set("beta")
+            app._on_history_filter_changed()
+            self.assertEqual(len(app.hist_tree.get_children()), 1)
+
+            # Sort by device ascending / descending
+            app.hist_search_var.set("")
+            app._on_history_filter_changed()
+            app._sort_history_by_column("device")
+            rows_asc = [
+                app.hist_tree.item(iid, "values")[2]
+                for iid in app.hist_tree.get_children()
+            ]
+            self.assertEqual(rows_asc, ["Alpha NAS", "Beta Router"])
+            app._sort_history_by_column("device")
+            rows_desc = [
+                app.hist_tree.item(iid, "values")[2]
+                for iid in app.hist_tree.get_children()
+            ]
+            self.assertEqual(rows_desc, ["Beta Router", "Alpha NAS"])
+
+            # Hide history columns & prevent hiding last column
+            app._hist_column_vars["old"].set(False)
+            app._toggle_history_column_visibility("old")
+            self.assertNotIn("old", tuple(app.hist_tree.cget("displaycolumns")))
+            for col in list(app._hist_column_vars.keys()):
+                if col != "time":
+                    app._hist_column_vars[col].set(False)
+            app._hist_column_vars["time"].set(False)
+            app._toggle_history_column_visibility("time")
+            self.assertTrue(app._hist_column_vars["time"].get())
+
+            app._show_all_history_columns()
+            app._hist_column_vars["old"].set(False)
+            app._toggle_history_column_visibility("old")
+
+            # 6. Copy options on Devices and History tables
+            db.upsert_manual_device(
+                mac="AA:BB:CC:DD:EE:01",
+                name="Alpha NAS",
+                ip="192.168.1.20",
+            )
+            app._refresh_device_table()
+            app.tree.selection_set("AA:BB:CC:DD:EE:01")
+            app._copy_selected_device_row()
+            dev_clip = root.clipboard_get()
+            self.assertIn("Alpha NAS", dev_clip)
+            self.assertIn("192.168.1.20", dev_clip)
+            # Hidden columns ('vendor', 'ports') should not be in copied visible row
+            self.assertNotIn("Unknown", dev_clip)
+
+            hist_items = app.hist_tree.get_children()
+            app.hist_tree.selection_set(hist_items[0])
+            app._copy_selected_history_row()
+            hist_clip = root.clipboard_get()
+            self.assertIn("Beta Router", hist_clip)
+            # Hidden history column ('old') should not be in copied visible row
+            self.assertNotIn("\t80\t", hist_clip)
+
+            # Copy all visible history rows (includes header + 2 rows)
+            app._copy_all_visible_rows(app.hist_tree, "history")
+            all_hist_clip = root.clipboard_get()
+            self.assertEqual(len(all_hist_clip.splitlines()), 3)
+            self.assertIn("Timestamp", all_hist_clip.splitlines()[0])
+
+            # 7. Persistence of nav_collapsed, device & history settings on close
+            app._on_close()
+            db_reloaded = DeviceDatabase(db_file)
+            self.assertTrue(db_reloaded.settings.nav_collapsed)
+            self.assertEqual(db_reloaded.settings.hidden_columns, ["vendor", "ports"])
+            self.assertEqual(db_reloaded.settings.history_hidden_columns, ["old"])
+            self.assertEqual(db_reloaded.settings.history_sort_col, "device")
+            self.assertTrue(db_reloaded.settings.history_sort_desc)
+
+    def test_win11_config_persistence_and_corrupt_file_recovery(self) -> None:
+        import tkinter as tk
+        from device_monitor.build_info import APP_DIR, DEFAULT_LOG_PATH, get_app_data_dir
+        from device_monitor.database import (
+            DEFAULT_DB_PATH,
+            get_db_path_for_environment,
+            load_active_environment,
+        )
+        from device_monitor.gui import DeviceMonitorApp
+
+        # 1. Default config & log paths live in %LocalAppData%\DeviceMonitor, not program dir
+        app_data_dir = get_app_data_dir()
+        self.assertEqual(DEFAULT_DB_PATH.parent, app_data_dir)
+        self.assertEqual(DEFAULT_LOG_PATH.parent, app_data_dir)
+        self.assertNotEqual(DEFAULT_DB_PATH.parent.resolve(), APP_DIR.resolve())
+        self.assertNotEqual(DEFAULT_LOG_PATH.parent.resolve(), APP_DIR.resolve())
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+
+            # 2. Corrupt JSON file falls back cleanly to defaults and creates .corrupt backup
+            corrupt_db_path = tmp_path / "corrupt.json"
+            corrupt_db_path.write_text("{not valid json!!!", encoding="utf-8")
+            db_corrupt = DeviceDatabase(corrupt_db_path)
+            self.assertEqual(db_corrupt.devices, {})
+            self.assertEqual(db_corrupt.settings.environment, "Home")
+            self.assertTrue(corrupt_db_path.with_suffix(".json.corrupt").exists())
+
+            # 3. Functional Home / Lab / Office environment switching isolates DBs & subnets
+            home_db_path = get_db_path_for_environment("Home", base_dir=tmp_path)
+            db_home = DeviceDatabase(home_db_path)
+            db_home.upsert_manual_device(
+                mac="00:11:32:AA:BB:CC", name="Home NAS", ip="192.168.178.50"
+            )
+            db_home.settings.subnet = "192.168.178.0/24"
+            db_home.save()
+
+            root1 = tk.Tk()
+            root1.withdraw()
+            app1 = DeviceMonitorApp(root1, db_home)
+
+            # Verify Home config path & device loaded
+            self.assertIn(str(home_db_path), app1.system_info_text.get("1.0", tk.END))
+            self.assertEqual(app1.env_badge_label.cget("text"), "[Home]")
+            self.assertEqual(len(app1.tree.get_children()), 1)
+
+            # Switch to Lab -> separate empty DB, different subnet & device
+            app1.env_var.set("Lab")
+            app1._on_environment_changed()
+            self.assertEqual(app1.env_badge_label.cget("text"), "[Lab]")
+            self.assertIn("Environment:  Lab", app1.system_info_text.get("1.0", tk.END))
+            self.assertIn("devices_lab.json", app1.system_info_text.get("1.0", tk.END))
+            self.assertEqual(len(app1.tree.get_children()), 0)
+            app1.subnet_var.set("10.0.10.0/24")
+            app1.db.upsert_manual_device(
+                mac="AA:BB:CC:DD:EE:01", name="Lab Proxmox", ip="10.0.10.5"
+            )
+            app1.db.settings.last_export_dir = str(tmp_path)
+            app1.db.settings.last_import_dir = str(tmp_path)
+            app1._on_close()
+
+            # Verify active environment saved in profile.json and Lab DB isolated from Home DB
+            self.assertEqual(load_active_environment(base_dir=tmp_path), "Lab")
+            lab_db_reloaded = DeviceDatabase(
+                get_db_path_for_environment("Lab", base_dir=tmp_path)
+            )
+            home_db_reloaded = DeviceDatabase(
+                get_db_path_for_environment("Home", base_dir=tmp_path)
+            )
+            self.assertEqual(lab_db_reloaded.settings.environment, "Lab")
+            self.assertEqual(lab_db_reloaded.settings.subnet, "10.0.10.0/24")
+            self.assertEqual(lab_db_reloaded.settings.last_export_dir, str(tmp_path))
+            self.assertEqual(lab_db_reloaded.settings.last_import_dir, str(tmp_path))
+            self.assertIn("AA:BB:CC:DD:EE:01", lab_db_reloaded.devices)
+            self.assertNotIn("00:11:32:AA:BB:CC", lab_db_reloaded.devices)
+            self.assertIn("00:11:32:AA:BB:CC", home_db_reloaded.devices)
+            self.assertNotIn("AA:BB:CC:DD:EE:01", home_db_reloaded.devices)
+
 
 if __name__ == "__main__":
     unittest.main()

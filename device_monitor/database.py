@@ -5,14 +5,62 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 from pathlib import Path
+import shutil
 import threading
 from typing import Any, Iterable
 
+from .build_info import APP_DIR, get_app_data_dir, normalize_environment
 from .models import AppSettings, ChangeEvent, Device, is_valid_mac, normalize_mac, now_iso
 
-DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "devices.json"
+LEGACY_DB_PATH = APP_DIR / "devices.json"
+DEFAULT_DB_PATH = get_app_data_dir() / "devices.json"
+PROFILE_FILENAME = "profile.json"
 MAX_HISTORY_ENTRIES = 500
+_logger = logging.getLogger("device_monitor")
+
+
+def get_db_path_for_environment(
+    environment: str, base_dir: Path | None = None
+) -> Path:
+    """Return the JSON database file path for a given environment (Home, Lab, Office)."""
+    env = normalize_environment(environment)
+    directory = Path(base_dir) if base_dir is not None else get_app_data_dir()
+    if env == "Home":
+        return directory / "devices.json"
+    return directory / f"devices_{env.lower()}.json"
+
+
+def load_active_environment(base_dir: Path | None = None) -> str:
+    """Load the last selected environment from profile.json (defaults to 'Home')."""
+    directory = Path(base_dir) if base_dir is not None else get_app_data_dir()
+    profile_path = directory / PROFILE_FILENAME
+    if not profile_path.exists():
+        return "Home"
+    try:
+        raw = json.loads(profile_path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return normalize_environment(str(raw.get("active_environment", "Home")))
+    except Exception as exc:
+        _logger.warning("Corrupt profile file %s (%s); falling back to Home.", profile_path, exc)
+    return "Home"
+
+
+def save_active_environment(environment: str, base_dir: Path | None = None) -> None:
+    """Persist the active environment selection to profile.json."""
+    env = normalize_environment(environment)
+    directory = Path(base_dir) if base_dir is not None else get_app_data_dir()
+    profile_path = directory / PROFILE_FILENAME
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        tmp_path = profile_path.with_suffix(".json.tmp")
+        tmp_path.write_text(
+            json.dumps({"active_environment": env}, indent=2), encoding="utf-8"
+        )
+        tmp_path.replace(profile_path)
+    except OSError as exc:
+        _logger.warning("Failed to save active environment to %s: %s", profile_path, exc)
 
 
 class DeviceDatabase:
@@ -26,31 +74,83 @@ class DeviceDatabase:
         self.history: list[ChangeEvent] = []
         self.load()
 
+    def _migrate_legacy_db_if_needed(self) -> None:
+        """One-time migration of legacy program-folder devices.json to %LocalAppData%."""
+        if (
+            self.db_path == DEFAULT_DB_PATH
+            and not self.db_path.exists()
+            and LEGACY_DB_PATH.exists()
+            and LEGACY_DB_PATH.resolve() != self.db_path.resolve()
+        ):
+            try:
+                self.db_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(LEGACY_DB_PATH, self.db_path)
+                _logger.info(
+                    "Migrated legacy database from %s to %s",
+                    LEGACY_DB_PATH,
+                    self.db_path,
+                )
+            except OSError as exc:
+                _logger.warning("Failed to migrate legacy database: %s", exc)
+
     def load(self) -> None:
-        """Load database from disk if it exists."""
+        """Load database from disk if it exists, falling back cleanly to defaults on corruption."""
         with self._lock:
+            self._migrate_legacy_db_if_needed()
             if not self.db_path.exists():
                 self.save()
                 return
             try:
                 raw = json.loads(self.db_path.read_text(encoding="utf-8"))
+                if not isinstance(raw, dict):
+                    raise ValueError("Database root JSON must be an object.")
                 self.settings = AppSettings.from_dict(raw.get("settings", {}))
                 loaded_devices: dict[str, Device] = {}
-                for mac_key, dev_dict in raw.get("devices", {}).items():
-                    if "mac" not in dev_dict:
-                        dev_dict["mac"] = mac_key
-                    dev = Device.from_dict(dev_dict)
-                    loaded_devices[dev.mac] = dev
+                raw_devices = raw.get("devices", {})
+                if isinstance(raw_devices, dict):
+                    for mac_key, dev_dict in raw_devices.items():
+                        if not isinstance(dev_dict, dict):
+                            continue
+                        try:
+                            item = dict(dev_dict)
+                            if "mac" not in item:
+                                item["mac"] = mac_key
+                            dev = Device.from_dict(item)
+                            loaded_devices[dev.mac] = dev
+                        except Exception as item_exc:
+                            _logger.warning("Skipping corrupt device record '%s': %s", mac_key, item_exc)
                 self.devices = loaded_devices
-                self.history = [
-                    ChangeEvent.from_dict(item) for item in raw.get("history", [])
-                ][:MAX_HISTORY_ENTRIES]
+
+                loaded_history: list[ChangeEvent] = []
+                raw_history = raw.get("history", [])
+                if isinstance(raw_history, list):
+                    for item in raw_history[:MAX_HISTORY_ENTRIES]:
+                        if not isinstance(item, dict):
+                            continue
+                        try:
+                            loaded_history.append(ChangeEvent.from_dict(item))
+                        except Exception as evt_exc:
+                            _logger.warning("Skipping corrupt history entry: %s", evt_exc)
+                self.history = loaded_history
             except Exception as exc:
-                print(f"Warning: Failed to load {self.db_path}: {exc}")
+                _logger.warning(
+                    "Corrupt database file %s (%s); backing up and falling back to defaults.",
+                    self.db_path,
+                    exc,
+                )
+                try:
+                    backup_path = self.db_path.with_suffix(".json.corrupt")
+                    shutil.copy2(self.db_path, backup_path)
+                except OSError:
+                    pass
+                self.settings = AppSettings()
+                self.devices = {}
+                self.history = []
 
     def save(self) -> None:
         """Persist current database state atomically to disk."""
         with self._lock:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
             payload = {
                 "settings": self.settings.to_dict(),
                 "devices": {
