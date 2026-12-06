@@ -12,6 +12,7 @@ PROJECT_ROOT = Path(SPECPATH).resolve()
 
 datas = [
     (str(PROJECT_ROOT / "mac_vendors.json"), "."),
+    (str(PROJECT_ROOT / "assets" / "app_icon.ico"), "assets"),
 ]
 
 hiddenimports = [
@@ -56,5 +57,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    manifest=str(PROJECT_ROOT / "app.manifest"),
-)
+    icon=str(PROJECT_ROOT / "assets" / "app_icon.ico"),
+    icon=str(PROJECT_ROOT / "assets" / "app_icon.ic

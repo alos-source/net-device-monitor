@@ -664,12 +664,23 @@ Ethernet adapter Ethernet 2:
             self.assertEqual(app1._palette, DARK_PALETTE)
             self.assertEqual(app1.root.cget("bg"), DARK_PALETTE["bg"])
             self.assertEqual(
-                app1.system_info_text.cget("bg"), DARK_PALETTE["field_bg"]
+                app1.system_info_text.cget("bg"), DARK_PALETTE["surface"]
             )
             self.assertEqual(
                 app1._nav_indicators[app1._active_view].cget("bg"),
                 DARK_PALETTE["accent"],
             )
+
+            # Verify clickable KPI tiles toggle filters and update styles
+            self.assertFalse(app1.filter_online_var.get())
+            app1._on_kpi_tile_click("online")
+            self.assertTrue(app1.filter_online_var.get())
+            self.assertEqual(
+                app1._kpi_tiles["online"]["outer"].cget("highlightbackground"),
+                DARK_PALETTE["accent"],
+            )
+            app1._on_kpi_tile_click("online")
+            self.assertFalse(app1.filter_online_var.get())
 
             # Switch to Light Mode live
             app1.theme_var.set("Light")

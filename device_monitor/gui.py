@@ -18,56 +18,54 @@ THEME_MODES: tuple[str, ...] = ("System", "Light", "Dark")
 
 LIGHT_PALETTE: dict[str, str] = {
     "bg": "#F3F3F3",
-    "surface": "#F3F3F3",
+    "surface": "#FFFFFF",
+    "surface_alt": "#F9FAFB",
     "field_bg": "#FFFFFF",
     "fg": "#1A1A1A",
-    "fg_muted": "#555555",
-    "border": "#D1D1D1",
+    "fg_muted": "#5C5C5C",
+    "border": "#E2E2E2",
     "accent": "#0067C0",
     "accent_hover": "#1975C5",
     "accent_fg": "#FFFFFF",
-    "btn_bg": "#FBFBFB",
-    "btn_hover": "#EFEFEF",
+    "btn_bg": "#FFFFFF",
+    "btn_hover": "#F0F0F0",
     "btn_disabled_fg": "#999999",
     "select_bg": "#0067C0",
     "select_fg": "#FFFFFF",
-    "nav_hover": "#E6E6E6",
-    "nav_active_bg": "#DCEBFB",
+    "nav_hover": "#EAEAEA",
+    "nav_active_bg": "#E1EFFA",
     "nav_active_fg": "#005A9E",
     "error": "#C42B1C",
-    "success": "#107C10",
+    "success": "#0F7B0F",
     "warning": "#9D5D00",
-    "row_changed_bg": "#FFF3CD",
-    "row_changed_fg": "#664D03",
-    "row_online_saved_bg": "#E8F5E9",
-    "row_online_saved_fg": "#1B5E20",
-    "row_offline_saved_bg": "#FDECEA",
-    "row_offline_saved_fg": "#842029",
-    "row_unsaved_online_bg": "#EEF4FF",
-    "row_unsaved_online_fg": "#1E3A8A",
-    "row_unsaved_offline_bg": "#F5F5F5",
-    "row_unsaved_offline_fg": "#555555",
-    "hist_ip_bg": "#FFF3CD",
+    "row_even_bg": "#FFFFFF",
+    "row_odd_bg": "#F7F8FA",
+    "row_fg": "#1A1A1A",
+    "row_offline_fg": "#7A7A7A",
+    "row_changed_bg": "#FFF4CE",
+    "row_changed_fg": "#5C4300",
+    "hist_ip_bg": "#FFF4CE",
     "hist_ip_fg": "#1A1A1A",
-    "hist_ports_bg": "#E0F2FE",
+    "hist_ports_bg": "#E6F4FE",
     "hist_ports_fg": "#1A1A1A",
     "hist_status_bg": "#FDECEA",
     "hist_status_fg": "#1A1A1A",
-    "hist_new_bg": "#E8F5E9",
+    "hist_new_bg": "#E9F7EC",
     "hist_new_fg": "#1A1A1A",
-    "hist_dhcp_bg": "#EDE9FE",
+    "hist_dhcp_bg": "#F0EBFE",
     "hist_dhcp_fg": "#1A1A1A",
-    "hist_conflict_bg": "#F8D7DA",
+    "hist_conflict_bg": "#FADBD8",
     "hist_conflict_fg": "#1A1A1A",
 }
 
 DARK_PALETTE: dict[str, str] = {
     "bg": "#202020",
     "surface": "#2B2B2B",
+    "surface_alt": "#262626",
     "field_bg": "#1F1F1F",
     "fg": "#F3F3F3",
-    "fg_muted": "#B8B8B8",
-    "border": "#3D3D3D",
+    "fg_muted": "#A8A8A8",
+    "border": "#3A3A3A",
     "accent": "#4CC2FF",
     "accent_hover": "#62CAFF",
     "accent_fg": "#000000",
@@ -82,16 +80,12 @@ DARK_PALETTE: dict[str, str] = {
     "error": "#FF99A4",
     "success": "#6CCB5F",
     "warning": "#FCE100",
+    "row_even_bg": "#1F1F1F",
+    "row_odd_bg": "#252525",
+    "row_fg": "#F3F3F3",
+    "row_offline_fg": "#8E8E8E",
     "row_changed_bg": "#433519",
     "row_changed_fg": "#FCE100",
-    "row_online_saved_bg": "#1C3323",
-    "row_online_saved_fg": "#8CE99A",
-    "row_offline_saved_bg": "#3F1D21",
-    "row_offline_saved_fg": "#FF99A4",
-    "row_unsaved_online_bg": "#1B2D44",
-    "row_unsaved_online_fg": "#8CC8FF",
-    "row_unsaved_offline_bg": "#2A2A2A",
-    "row_unsaved_offline_fg": "#B0B0B0",
     "hist_ip_bg": "#433519",
     "hist_ip_fg": "#FCE100",
     "hist_ports_bg": "#1A3242",
@@ -155,6 +149,7 @@ from .build_info import (
     detect_environment,
     get_app_data_dir,
     get_build_info,
+    get_resource_dir,
     normalize_environment,
 )
 from .database import (
@@ -191,10 +186,10 @@ INTERVAL_OPTIONS: dict[str, int] = {
 }
 
 NAV_ITEMS: list[tuple[str, str, str]] = [
-    ("devices", "🖥", "Devices"),
-    ("history", "📜", "History"),
+    ("devices", "⊞", "Devices"),
+    ("history", "◷", "History"),
     ("settings", "⚙", "Settings"),
-    ("about", "ℹ", "About"),
+    ("about", "ⓘ", "About"),
 ]
 
 NAV_WIDTH_EXPANDED = 192
@@ -277,8 +272,11 @@ class DeviceMonitorApp:
         self._theme_mode: str = self.db.settings.theme_mode or "System"
         self._is_dark_mode: bool = self._resolve_dark_mode(self._theme_mode)
         self._palette: dict[str, str] = DARK_PALETTE if self._is_dark_mode else LIGHT_PALETTE
+        self._surface_cards: list[tk.Frame] = []
+        self._kpi_tiles: dict[str, dict[str, object]] = {}
         self._switching_env: bool = False
-        self.root.title("Network Device Monitor — Windows 11")
+        self.root.title("Network Device Monitor")
+        self._apply_app_icon()
         self.root.minsize(1024, 680)
         self._restore_window_geometry()
 
@@ -337,6 +335,14 @@ class DeviceMonitorApp:
             self.root.after(0, func, *args)
         except (tk.TclError, RuntimeError):
             pass
+
+    def _apply_app_icon(self) -> None:
+        icon_path = get_resource_dir() / "assets" / "app_icon.ico"
+        if icon_path.is_file():
+            try:
+                self.root.iconbitmap(default=str(icon_path))
+            except Exception:
+                pass
 
     def _restore_window_geometry(self) -> None:
         raw_geom = (self.db.settings.window_geometry or "").strip()
@@ -401,7 +407,9 @@ class DeviceMonitorApp:
 
         self.font_body = (self.ui_font_family, 10)
         self.font_body_bold = (self.ui_font_family, 10, "bold")
-        self.font_title = (self.ui_font_family, 15, "bold")
+        self.font_title = (self.ui_font_family, 16, "bold")
+        self.font_card_title = (self.ui_font_family, 11, "bold")
+        self.font_kpi_value = (self.ui_font_family, 15, "bold")
         self.font_small = (self.ui_font_family, 9)
         self.font_small_bold = (self.ui_font_family, 9, "bold")
         self.font_mono = (self.mono_font_family, 9)
@@ -600,11 +608,78 @@ class DeviceMonitorApp:
             "NavToggle.TButton", font=self.font_body_bold, anchor=tk.CENTER, padding=(4, 6)
         )
 
-        # Cards and semantic labels
+        # Cards and semantic labels (Elevated Fluent Surface Cards)
         style.configure("Card.TLabelframe", padding=12)
         style.configure("Card.TLabelframe.Label", font=self.font_body_bold)
+        style.configure("CardBody.TFrame", background=pal["surface"])
+        style.configure("Card.TFrame", background=pal["surface"])
+        style.configure(
+            "CardTitle.TLabel",
+            font=self.font_card_title,
+            background=pal["surface"],
+            foreground=pal["fg"],
+        )
+        style.configure(
+            "Card.TLabel",
+            font=self.font_body,
+            background=pal["surface"],
+            foreground=pal["fg"],
+        )
+        style.configure(
+            "CardBold.TLabel",
+            font=self.font_body_bold,
+            background=pal["surface"],
+            foreground=pal["fg"],
+        )
+        style.configure(
+            "CardMuted.TLabel",
+            font=self.font_small,
+            background=pal["surface"],
+            foreground=pal["fg_muted"],
+        )
+        style.configure(
+            "CardMono.TLabel",
+            font=self.font_mono,
+            background=pal["surface"],
+            foreground=pal["fg"],
+        )
+        style.configure(
+            "CardError.TLabel",
+            font=self.font_small,
+            background=pal["surface"],
+            foreground=pal["error"],
+        )
+        style.configure(
+            "CardSuccess.TLabel",
+            font=self.font_body_bold,
+            background=pal["surface"],
+            foreground=pal["success"],
+        )
+        style.configure(
+            "CardWarning.TLabel",
+            font=self.font_body_bold,
+            background=pal["surface"],
+            foreground=pal["warning"],
+        )
+        style.configure(
+            "Card.TCheckbutton",
+            background=pal["surface"],
+            foreground=pal["fg"],
+        )
+        style.map(
+            "Card.TCheckbutton",
+            background=[("active", pal["surface"])],
+        )
+        style.configure(
+            "VersionPill.TLabel",
+            font=self.font_mono_small,
+            background=pal["nav_active_bg"],
+            foreground=pal["nav_active_fg"],
+            padding=(8, 3),
+        )
         style.configure("PageTitle.TLabel", font=self.font_title)
         style.configure("Summary.TLabel", font=self.font_small_bold)
+        style.configure("Muted.TLabel", font=self.font_small, foreground=pal["fg_muted"])
         style.configure("Error.TLabel", font=self.font_small, foreground=pal["error"])
         style.configure("Success.TLabel", font=self.font_body_bold, foreground=pal["success"])
         style.configure("Warning.TLabel", font=self.font_body_bold, foreground=pal["warning"])
@@ -614,6 +689,31 @@ class DeviceMonitorApp:
         style.configure("EnvBadge.TLabel", font=self.font_mono_small, padding=(4, 0))
 
         apply_windows_titlebar_theme(self.root, self._is_dark_mode)
+
+    def _create_surface_card(
+        self,
+        parent: tk.Widget,
+        title: str = "",
+        padding: int = 16,
+    ) -> tuple[tk.Frame, ttk.Frame]:
+        """Create a Windows 11 elevated surface card with a 1px hairline border."""
+        pal = self._palette
+        outer = tk.Frame(
+            parent,
+            bg=pal["surface"],
+            highlightthickness=1,
+            highlightbackground=pal["border"],
+            highlightcolor=pal["border"],
+            bd=0,
+        )
+        self._surface_cards.append(outer)
+        inner = ttk.Frame(outer, style="CardBody.TFrame", padding=padding)
+        inner.pack(fill=tk.BOTH, expand=True)
+        if title:
+            ttk.Label(inner, text=title, style="CardTitle.TLabel").pack(
+                anchor=tk.W, pady=(0, 10)
+            )
+        return outer, inner
 
     # ------------------------------------------------------------------
     # Three-Part Grid Layout: Nav Rail + Main Workspace + Bottom Status Bar
@@ -770,24 +870,16 @@ class DeviceMonitorApp:
                 "changed", background=pal["row_changed_bg"], foreground=pal["row_changed_fg"]
             )
             self.tree.tag_configure(
-                "online_saved",
-                background=pal["row_online_saved_bg"],
-                foreground=pal["row_online_saved_fg"],
+                "row_even", background=pal["row_even_bg"], foreground=pal["row_fg"]
             )
             self.tree.tag_configure(
-                "offline_saved",
-                background=pal["row_offline_saved_bg"],
-                foreground=pal["row_offline_saved_fg"],
+                "row_odd", background=pal["row_odd_bg"], foreground=pal["row_fg"]
             )
             self.tree.tag_configure(
-                "unsaved_online",
-                background=pal["row_unsaved_online_bg"],
-                foreground=pal["row_unsaved_online_fg"],
+                "row_even_offline", background=pal["row_even_bg"], foreground=pal["row_offline_fg"]
             )
             self.tree.tag_configure(
-                "unsaved_offline",
-                background=pal["row_unsaved_offline_bg"],
-                foreground=pal["row_unsaved_offline_fg"],
+                "row_odd_offline", background=pal["row_odd_bg"], foreground=pal["row_offline_fg"]
             )
         if hasattr(self, "hist_tree"):
             self.hist_tree.tag_configure(
@@ -811,6 +903,23 @@ class DeviceMonitorApp:
                 foreground=pal["hist_conflict_fg"],
             )
 
+    def _refresh_surface_cards_theme(self) -> None:
+        pal = self._palette
+        alive_cards: list[tk.Frame] = []
+        for card in self._surface_cards:
+            try:
+                if card.winfo_exists():
+                    card.configure(
+                        bg=pal["surface"],
+                        highlightbackground=pal["border"],
+                        highlightcolor=pal["border"],
+                    )
+                    alive_cards.append(card)
+            except tk.TclError:
+                pass
+        self._surface_cards = alive_cards
+        self._update_kpi_tile_styles()
+
     def _on_theme_changed(self) -> None:
         if self._switching_env:
             return
@@ -828,10 +937,11 @@ class DeviceMonitorApp:
         self._nav_palette = self._nav_colors()
         self._update_nav_visuals()
         self._apply_tree_tag_colors()
+        self._refresh_surface_cards_theme()
 
         if hasattr(self, "system_info_text"):
             self.system_info_text.configure(
-                bg=self._palette["field_bg"],
+                bg=self._palette["surface"],
                 fg=self._palette["fg"],
                 insertbackground=self._palette["fg"],
                 selectbackground=self._palette["select_bg"],
@@ -939,7 +1049,7 @@ class DeviceMonitorApp:
         # Single Primary Action for the Devices view
         self.scan_btn = ttk.Button(
             actions,
-            text="🔍 Scan Network",
+            text="Scan Network",
             style="Primary.TButton",
             command=self.start_network_scan,
         )
@@ -951,33 +1061,31 @@ class DeviceMonitorApp:
             header, textvariable=self.subnet_error_var, style="Error.TLabel"
         )
 
-        # Row 1: Dedicated Overview Summary Strip + Clear Alerts
+        # Row 1: Compact Clickable KPI Stat Cards + Clear Alerts
         overview_bar = ttk.Frame(view)
-        overview_bar.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        overview_bar.grid(row=1, column=0, sticky="ew", pady=(0, 12))
         overview_bar.columnconfigure(0, weight=1)
 
-        overview_inner = ttk.Frame(overview_bar, padding=(0, 2, 0, 6))
-        overview_inner.grid(row=0, column=0, sticky="ew")
+        kpi_strip = ttk.Frame(overview_bar)
+        kpi_strip.grid(row=0, column=0, sticky="w")
 
         self.summary_var = tk.StringVar(value="")
-        ttk.Label(
-            overview_inner, textvariable=self.summary_var, style="Summary.TLabel"
-        ).pack(side=tk.LEFT)
+        self._build_kpi_tile(kpi_strip, "online", "Online", clickable=True)
+        self._build_kpi_tile(kpi_strip, "saved", "Saved", clickable=True)
+        self._build_kpi_tile(kpi_strip, "offline", "Offline", clickable=False)
+        self._build_kpi_tile(kpi_strip, "alerts", "Alerts", clickable=True)
+        self._build_kpi_tile(kpi_strip, "dhcp", "DHCP Server", clickable=False, min_width=138)
 
         ttk.Button(
-            overview_inner,
-            text="✓ Clear Alerts",
+            overview_bar,
+            text="Clear Alerts",
             style="Secondary.TButton",
             command=self._acknowledge_all,
-        ).pack(side=tk.RIGHT)
-
-        ttk.Separator(overview_bar, orient=tk.HORIZONTAL).grid(
-            row=1, column=0, sticky="ew"
-        )
+        ).grid(row=0, column=1, sticky="e")
 
         # Row 2: Filter & Table Controls Bar
         filter_bar = ttk.Frame(view)
-        filter_bar.grid(row=2, column=0, sticky="ew", pady=(0, 12))
+        filter_bar.grid(row=2, column=0, sticky="ew", pady=(0, 10))
 
         ttk.Label(filter_bar, text="Filter:").pack(side=tk.LEFT, padx=(0, 8))
         self.search_var = tk.StringVar(value=self.db.settings.search_query)
@@ -1007,14 +1115,14 @@ class DeviceMonitorApp:
         )
         ttk.Checkbutton(
             filter_bar,
-            text="⚠ Changes",
+            text="Alerts",
             variable=self.filter_changed_var,
             command=self._on_filter_changed,
         ).pack(side=tk.LEFT, padx=(0, 12))
 
         self.columns_menubutton = ttk.Menubutton(
             filter_bar,
-            text="▦ Columns",
+            text="Columns",
         )
         self.columns_menu = tk.Menu(self.columns_menubutton, tearoff=0)
         self.columns_menubutton.configure(menu=self.columns_menu)
@@ -1022,7 +1130,7 @@ class DeviceMonitorApp:
 
         ttk.Button(
             filter_bar,
-            text="📋 Copy",
+            text="Copy Row",
             style="Secondary.TButton",
             command=self._copy_selected_device_row,
         ).pack(side=tk.LEFT)
@@ -1094,102 +1202,105 @@ class DeviceMonitorApp:
         self.tree.bind("<Control-c>", lambda _e: self._copy_selected_device_row())
         self.tree.bind("<Control-C>", lambda _e: self._copy_selected_device_row())
 
-        # Right Pane: Selected Device Inspector & Quick Web Access
+        # Right Pane: Selected Device Inspector & Quick Web Access (Elevated Surface Cards)
         inspector_frame = ttk.Frame(paned, padding=(12, 0, 0, 0))
         paned.add(inspector_frame, weight=1)
 
-        editor_card = ttk.LabelFrame(
-            inspector_frame,
-            text="Device Database Entry",
-            style="Card.TLabelframe",
+        editor_outer, editor_inner = self._create_surface_card(
+            inspector_frame, title="Device Details", padding=14
         )
-        editor_card.pack(fill=tk.X, pady=(0, 12))
+        editor_outer.pack(fill=tk.X, pady=(0, 12))
+
+        editor_card = ttk.Frame(editor_inner, style="CardBody.TFrame")
+        editor_card.pack(fill=tk.X)
         editor_card.columnconfigure(1, weight=1)
 
-        # Device Name + inline validation
-        ttk.Label(editor_card, text="Device Name:").grid(
-            row=0, column=0, sticky=tk.W, pady=(0, 2), padx=(0, 8)
+        # Device Name + collapsible inline validation
+        ttk.Label(editor_card, text="Device Name:", style="Card.TLabel").grid(
+            row=0, column=0, sticky=tk.W, pady=(0, 6), padx=(0, 8)
         )
         self.edit_name_var = tk.StringVar()
-        self.edit_name_var.trace_add("write", lambda *_: self.name_error_var.set(""))
+        self.edit_name_var.trace_add("write", lambda *_: self._clear_field_error("name"))
         self.name_entry = ttk.Entry(editor_card, textvariable=self.edit_name_var)
-        self.name_entry.grid(row=0, column=1, columnspan=2, sticky="ew", pady=(0, 2))
+        self.name_entry.grid(row=0, column=1, columnspan=2, sticky="ew", pady=(0, 6))
         self.name_entry.bind("<Return>", lambda _e: self._save_device_from_form())
         self.name_error_var = tk.StringVar(value="")
-        ttk.Label(
-            editor_card, textvariable=self.name_error_var, style="Error.TLabel"
-        ).grid(row=1, column=1, columnspan=2, sticky=tk.W, pady=(0, 6))
+        self.name_error_label = ttk.Label(
+            editor_card, textvariable=self.name_error_var, style="CardError.TLabel"
+        )
 
-        # MAC Address (monospace) + inline validation
-        ttk.Label(editor_card, text="MAC Address:").grid(
-            row=2, column=0, sticky=tk.W, pady=(0, 2), padx=(0, 8)
+        # MAC Address (monospace) + collapsible inline validation
+        ttk.Label(editor_card, text="MAC Address:", style="Card.TLabel").grid(
+            row=2, column=0, sticky=tk.W, pady=(0, 6), padx=(0, 8)
         )
         self.edit_mac_var = tk.StringVar()
-        self.edit_mac_var.trace_add("write", lambda *_: self.mac_error_var.set(""))
+        self.edit_mac_var.trace_add("write", lambda *_: self._clear_field_error("mac"))
         self.mac_entry = ttk.Entry(
             editor_card, textvariable=self.edit_mac_var, style="Mono.TEntry"
         )
-        self.mac_entry.grid(row=2, column=1, sticky="ew", pady=(0, 2))
+        self.mac_entry.grid(row=2, column=1, sticky="ew", pady=(0, 6))
         ttk.Button(
             editor_card,
             text="Copy",
             width=6,
             command=lambda: self._copy_to_clipboard(self.edit_mac_var.get()),
-        ).grid(row=2, column=2, padx=(8, 0), pady=(0, 2))
+        ).grid(row=2, column=2, padx=(8, 0), pady=(0, 6))
         self.mac_error_var = tk.StringVar(value="")
-        ttk.Label(
-            editor_card, textvariable=self.mac_error_var, style="Error.TLabel"
-        ).grid(row=3, column=1, columnspan=2, sticky=tk.W, pady=(0, 6))
+        self.mac_error_label = ttk.Label(
+            editor_card, textvariable=self.mac_error_var, style="CardError.TLabel"
+        )
 
         # Manufacturer
-        ttk.Label(editor_card, text="Manufacturer:").grid(
-            row=4, column=0, sticky=tk.W, pady=(0, 8), padx=(0, 8)
+        ttk.Label(editor_card, text="Manufacturer:", style="Card.TLabel").grid(
+            row=4, column=0, sticky=tk.W, pady=(0, 6), padx=(0, 8)
         )
         self.edit_vendor_var = tk.StringVar(value="—")
-        ttk.Label(editor_card, textvariable=self.edit_vendor_var).grid(
-            row=4, column=1, columnspan=2, sticky=tk.W, pady=(0, 8)
+        ttk.Label(editor_card, textvariable=self.edit_vendor_var, style="Card.TLabel").grid(
+            row=4, column=1, columnspan=2, sticky=tk.W, pady=(0, 6)
         )
 
-        # IP Address (monospace) + inline validation
-        ttk.Label(editor_card, text="IP Address:").grid(
-            row=5, column=0, sticky=tk.W, pady=(0, 2), padx=(0, 8)
+        # IP Address (monospace) + collapsible inline validation
+        ttk.Label(editor_card, text="IP Address:", style="Card.TLabel").grid(
+            row=5, column=0, sticky=tk.W, pady=(0, 6), padx=(0, 8)
         )
         self.edit_ip_var = tk.StringVar()
-        self.edit_ip_var.trace_add("write", lambda *_: self.ip_error_var.set(""))
+        self.edit_ip_var.trace_add("write", lambda *_: self._clear_field_error("ip"))
         self.ip_entry = ttk.Entry(
             editor_card, textvariable=self.edit_ip_var, style="Mono.TEntry"
         )
-        self.ip_entry.grid(row=5, column=1, sticky="ew", pady=(0, 2))
+        self.ip_entry.grid(row=5, column=1, sticky="ew", pady=(0, 6))
         ttk.Button(
             editor_card,
             text="Copy",
             width=6,
             command=lambda: self._copy_to_clipboard(self.edit_ip_var.get()),
-        ).grid(row=5, column=2, padx=(8, 0), pady=(0, 2))
+        ).grid(row=5, column=2, padx=(8, 0), pady=(0, 6))
         self.ip_error_var = tk.StringVar(value="")
-        ttk.Label(
-            editor_card, textvariable=self.ip_error_var, style="Error.TLabel"
-        ).grid(row=6, column=1, columnspan=2, sticky=tk.W, pady=(0, 6))
+        self.ip_error_label = ttk.Label(
+            editor_card, textvariable=self.ip_error_var, style="CardError.TLabel"
+        )
 
         # Hostname
-        ttk.Label(editor_card, text="Hostname:").grid(
-            row=7, column=0, sticky=tk.W, pady=(0, 8), padx=(0, 8)
+        ttk.Label(editor_card, text="Hostname:", style="Card.TLabel").grid(
+            row=7, column=0, sticky=tk.W, pady=(0, 6), padx=(0, 8)
         )
         self.edit_hostname_var = tk.StringVar(value="—")
         ttk.Label(
-            editor_card, textvariable=self.edit_hostname_var, font=self.font_mono
-        ).grid(row=7, column=1, columnspan=2, sticky=tk.W, pady=(0, 8))
+            editor_card, textvariable=self.edit_hostname_var, style="CardMono.TLabel"
+        ).grid(row=7, column=1, columnspan=2, sticky=tk.W, pady=(0, 6))
 
         # DHCP Server
-        ttk.Label(editor_card, text="DHCP Server:").grid(
-            row=8, column=0, sticky=tk.W, pady=(0, 8), padx=(0, 8)
+        ttk.Label(editor_card, text="DHCP Server:", style="Card.TLabel").grid(
+            row=8, column=0, sticky=tk.W, pady=(0, 6), padx=(0, 8)
         )
         self.edit_dhcp_var = tk.StringVar(value="No")
-        self.edit_dhcp_label = ttk.Label(editor_card, textvariable=self.edit_dhcp_var)
-        self.edit_dhcp_label.grid(row=8, column=1, columnspan=2, sticky=tk.W, pady=(0, 8))
+        self.edit_dhcp_label = ttk.Label(
+            editor_card, textvariable=self.edit_dhcp_var, style="Card.TLabel"
+        )
+        self.edit_dhcp_label.grid(row=8, column=1, columnspan=2, sticky=tk.W, pady=(0, 6))
 
         # Notes
-        ttk.Label(editor_card, text="Notes:").grid(
+        ttk.Label(editor_card, text="Notes:", style="Card.TLabel").grid(
             row=9, column=0, sticky=tk.W, pady=(0, 8), padx=(0, 8)
         )
         self.edit_notes_var = tk.StringVar()
@@ -1200,70 +1311,162 @@ class DeviceMonitorApp:
         self.edit_saved_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(
             editor_card,
-            text="Saved in Device Database (monitored)",
+            text="Monitor in Device Database",
             variable=self.edit_saved_var,
+            style="Card.TCheckbutton",
         ).grid(row=10, column=0, columnspan=3, sticky=tk.W, pady=(0, 12))
 
         # Secondary actions (primary action on this view is Scan Network)
-        btn_row1 = ttk.Frame(editor_card)
-        btn_row1.grid(row=11, column=0, columnspan=3, sticky="ew", pady=(0, 8))
+        btn_row1 = ttk.Frame(editor_card, style="CardBody.TFrame")
+        btn_row1.grid(row=11, column=0, columnspan=3, sticky="ew", pady=(0, 6))
         btn_row1.columnconfigure(0, weight=1)
         btn_row1.columnconfigure(1, weight=1)
 
         ttk.Button(
             btn_row1,
-            text="💾 Save Device",
+            text="Save",
             style="Secondary.TButton",
             command=self._save_device_from_form,
         ).grid(row=0, column=0, sticky="ew", padx=(0, 4))
 
         self.rescan_btn = ttk.Button(
             btn_row1,
-            text="🔄 Rescan Device",
+            text="Rescan",
             style="Secondary.TButton",
             command=self._rescan_selected_device,
         )
         self.rescan_btn.grid(row=0, column=1, sticky="ew", padx=(4, 0))
 
-        btn_row2 = ttk.Frame(editor_card)
-        btn_row2.grid(row=12, column=0, columnspan=3, sticky="ew", pady=(0, 8))
+        btn_row2 = ttk.Frame(editor_card, style="CardBody.TFrame")
+        btn_row2.grid(row=12, column=0, columnspan=3, sticky="ew", pady=(0, 6))
         btn_row2.columnconfigure(0, weight=1)
         btn_row2.columnconfigure(1, weight=1)
 
         ttk.Button(
             btn_row2,
-            text="✓ Clear Alert",
+            text="Clear Alert",
             style="Secondary.TButton",
             command=self._acknowledge_selected,
         ).grid(row=0, column=0, sticky="ew", padx=(0, 4))
 
         ttk.Button(
             btn_row2,
-            text="🗑 Delete Device",
+            text="Delete",
             style="Secondary.TButton",
             command=self._delete_selected_device,
         ).grid(row=0, column=1, sticky="ew", padx=(4, 0))
 
-        self.wol_btn = ttk.Button(
-            editor_card,
-            text="⚡ Send Wake-on-LAN (WoL)",
-            style="Secondary.TButton",
-            state=tk.DISABLED,
-            command=self._send_wol_selected_device,
+        # Web-Management Quick Access Card (Elevated Surface Card)
+        web_outer, self.web_card = self._create_surface_card(
+            inspector_frame, title="Web & Port Access", padding=14
         )
-        self.wol_btn.grid(row=13, column=0, columnspan=3, sticky="ew")
+        web_outer.pack(fill=tk.BOTH, expand=True)
 
-        # Web-Management Quick Access Card
-        self.web_card = ttk.LabelFrame(
-            inspector_frame,
-            text="Web-Management & Open Ports",
-            style="Card.TLabelframe",
-        )
-        self.web_card.pack(fill=tk.BOTH, expand=True)
-
-        self.web_buttons_container = ttk.Frame(self.web_card)
+        self.web_buttons_container = ttk.Frame(self.web_card, style="CardBody.TFrame")
         self.web_buttons_container.pack(fill=tk.BOTH, expand=True)
         self._render_web_buttons(None)
+
+    def _build_kpi_tile(
+        self,
+        parent: tk.Widget,
+        key: str,
+        label: str,
+        clickable: bool = False,
+        min_width: int = 92,
+    ) -> None:
+        pal = self._palette
+        outer = tk.Frame(
+            parent,
+            bg=pal["surface"],
+            highlightthickness=1,
+            highlightbackground=pal["border"],
+            highlightcolor=pal["border"],
+            bd=0,
+            cursor="hand2" if clickable else "",
+        )
+        outer.pack(side=tk.LEFT, padx=(0, 8))
+        self._surface_cards.append(outer)
+
+        inner = tk.Frame(outer, bg=pal["surface"], padx=12, pady=6)
+        inner.pack(fill=tk.BOTH, expand=True)
+        inner.configure(width=min_width)
+
+        val_var = tk.StringVar(value="0")
+        val_lbl = tk.Label(
+            inner,
+            textvariable=val_var,
+            font=self.font_kpi_value,
+            bg=pal["surface"],
+            fg=pal["fg"],
+            anchor=tk.W,
+            cursor="hand2" if clickable else "",
+        )
+        val_lbl.pack(anchor=tk.W)
+
+        cap_lbl = tk.Label(
+            inner,
+            text=label,
+            font=self.font_small,
+            bg=pal["surface"],
+            fg=pal["fg_muted"],
+            anchor=tk.W,
+            cursor="hand2" if clickable else "",
+        )
+        cap_lbl.pack(anchor=tk.W)
+
+        if clickable:
+            for w in (outer, inner, val_lbl, cap_lbl):
+                w.bind("<Button-1>", lambda _e, k=key: self._on_kpi_tile_click(k))
+
+        self._kpi_tiles[key] = {
+            "outer": outer,
+            "inner": inner,
+            "val_var": val_var,
+            "val_lbl": val_lbl,
+            "cap_lbl": cap_lbl,
+            "clickable": clickable,
+        }
+
+    def _on_kpi_tile_click(self, key: str) -> None:
+        if key == "online":
+            self.filter_online_var.set(not self.filter_online_var.get())
+            self._on_filter_changed()
+        elif key == "saved":
+            self.filter_saved_var.set(not self.filter_saved_var.get())
+            self._on_filter_changed()
+        elif key == "alerts":
+            self.filter_changed_var.set(not self.filter_changed_var.get())
+            self._on_filter_changed()
+
+    def _update_kpi_tile_styles(self) -> None:
+        if not self._kpi_tiles:
+            return
+        pal = self._palette
+        active_map = {
+            "online": bool(hasattr(self, "filter_online_var") and self.filter_online_var.get()),
+            "saved": bool(hasattr(self, "filter_saved_var") and self.filter_saved_var.get()),
+            "alerts": bool(hasattr(self, "filter_changed_var") and self.filter_changed_var.get()),
+        }
+        for key, meta in self._kpi_tiles.items():
+            is_active = active_map.get(key, False)
+            bg = pal["nav_active_bg"] if is_active else pal["surface"]
+            border = pal["accent"] if is_active else pal["border"]
+            fg = pal["nav_active_fg"] if is_active else pal["fg"]
+            if key == "alerts" and not is_active:
+                val_text = str(meta["val_var"].get())  # type: ignore[union-attr]
+                if val_text.isdigit() and int(val_text) > 0:
+                    fg = pal["warning"]
+            elif key == "online" and not is_active:
+                fg = pal["success"]
+
+            meta["outer"].configure(  # type: ignore[union-attr]
+                bg=bg, highlightbackground=border, highlightcolor=border
+            )
+            meta["inner"].configure(bg=bg)  # type: ignore[union-attr]
+            meta["val_lbl"].configure(bg=bg, fg=fg)  # type: ignore[union-attr]
+            meta["cap_lbl"].configure(  # type: ignore[union-attr]
+                bg=bg, fg=pal["nav_active_fg"] if is_active else pal["fg_muted"]
+            )
 
     # ------------------------------------------------------------------
     # View 2: Parameter Change History & Alerts Log
@@ -1290,7 +1493,7 @@ class DeviceMonitorApp:
         ).pack(side=tk.RIGHT)
         ttk.Button(
             header,
-            text="✓ Acknowledge All Alerts",
+            text="Acknowledge All Alerts",
             style="Primary.TButton",
             command=self._acknowledge_all,
         ).pack(side=tk.RIGHT, padx=(0, 8))
@@ -1321,7 +1524,7 @@ class DeviceMonitorApp:
 
         self.hist_columns_menubutton = ttk.Menubutton(
             hist_filter_bar,
-            text="▦ Columns",
+            text="Columns",
         )
         self.hist_columns_menu = tk.Menu(self.hist_columns_menubutton, tearoff=0)
         self.hist_columns_menubutton.configure(menu=self.hist_columns_menu)
@@ -1347,7 +1550,7 @@ class DeviceMonitorApp:
 
         ttk.Button(
             hist_filter_bar,
-            text="📋 Copy",
+            text="Copy Row",
             style="Secondary.TButton",
             command=self._copy_selected_history_row,
         ).pack(side=tk.LEFT, padx=(0, 8))
@@ -1407,46 +1610,77 @@ class DeviceMonitorApp:
         view.columnconfigure(0, weight=1)
         self._views["settings"] = view
 
-        ttk.Label(view, text="Settings & Data Management", style="PageTitle.TLabel").grid(
-            row=0, column=0, sticky="w", pady=(0, 12)
+        ttk.Label(view, text="Settings", style="PageTitle.TLabel").grid(
+            row=0, column=0, sticky="w", pady=(0, 14)
         )
 
-        # Card 1: Scanning & Ports
-        scan_card = ttk.LabelFrame(
-            view, text="Network Scanning & Ports", style="Card.TLabelframe"
-        )
-        scan_card.grid(row=1, column=0, sticky="ew", pady=(0, 12))
-        scan_card.columnconfigure(1, weight=1)
+        # Comfortable Win11 Settings column container
+        stack = ttk.Frame(view)
+        stack.grid(row=1, column=0, sticky="nw")
 
-        ttk.Label(scan_card, text="TCP Ports to Scan:").grid(
-            row=0, column=0, sticky=tk.W, padx=(0, 12), pady=(0, 4)
+        # Card 1: Network Scanning & Ports
+        scan_outer, scan_card = self._create_surface_card(
+            stack, title="Network Scanning & Ports", padding=16
         )
+        scan_outer.pack(fill=tk.X, pady=(0, 12))
+
+        ports_row = ttk.Frame(scan_card, style="CardBody.TFrame")
+        ports_row.pack(fill=tk.X, pady=(0, 4))
+        ports_row.columnconfigure(1, weight=1)
+
+        ports_meta = ttk.Frame(ports_row, style="CardBody.TFrame")
+        ports_meta.grid(row=0, column=0, sticky="w", padx=(0, 16))
+        ttk.Label(ports_meta, text="TCP Ports to Scan", style="CardBold.TLabel").pack(
+            anchor=tk.W
+        )
+        ttk.Label(
+            ports_meta,
+            text="Comma-separated list of ports checked on each active device",
+            style="CardMuted.TLabel",
+        ).pack(anchor=tk.W)
+
         self.ports_var = tk.StringVar(
             value=", ".join(map(str, self.db.settings.ports))
         )
         self.ports_var.trace_add("write", lambda *_: self.ports_error_var.set(""))
         ttk.Entry(
-            scan_card, textvariable=self.ports_var, style="Mono.TEntry"
-        ).grid(row=0, column=1, sticky="ew", padx=(0, 8), pady=(0, 4))
+            ports_row, textvariable=self.ports_var, style="Mono.TEntry", width=36
+        ).grid(row=0, column=1, sticky="ew", padx=(0, 8))
         ttk.Button(
-            scan_card,
+            ports_row,
             text="Apply Ports",
             style="Primary.TButton",
             command=self._apply_ports_from_settings,
-        ).grid(row=0, column=2, pady=(0, 4))
+        ).grid(row=0, column=2)
 
         self.ports_error_var = tk.StringVar(value="")
         ttk.Label(
-            scan_card, textvariable=self.ports_error_var, style="Error.TLabel"
-        ).grid(row=1, column=1, columnspan=2, sticky=tk.W, pady=(0, 8))
+            scan_card, textvariable=self.ports_error_var, style="CardError.TLabel"
+        ).pack(anchor=tk.W, pady=(0, 8))
 
-        auto_row = ttk.Frame(scan_card)
-        auto_row.grid(row=2, column=0, columnspan=3, sticky="w")
+        ttk.Separator(scan_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(2, 10))
+
+        auto_row = ttk.Frame(scan_card, style="CardBody.TFrame")
+        auto_row.pack(fill=tk.X)
+        auto_meta = ttk.Frame(auto_row, style="CardBody.TFrame")
+        auto_meta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 16))
+        ttk.Label(auto_meta, text="Automatic Background Scan", style="CardBold.TLabel").pack(
+            anchor=tk.W
+        )
+        ttk.Label(
+            auto_meta,
+            text="Periodically scan the active subnet and alert on device changes",
+            style="CardMuted.TLabel",
+        ).pack(anchor=tk.W)
+
+        auto_ctrl = ttk.Frame(auto_row, style="CardBody.TFrame")
+        auto_ctrl.pack(side=tk.RIGHT)
         self.auto_scan_var = tk.BooleanVar(value=self.db.settings.auto_scan_enabled)
         ttk.Checkbutton(
-            auto_row,
-            text="Enable Auto-Scan every",
+            auto_ctrl,
+            text="Every",
             variable=self.auto_scan_var,
+            style="Card.TCheckbutton",
             command=self._on_settings_changed,
         ).pack(side=tk.LEFT, padx=(0, 8))
 
@@ -1454,7 +1688,7 @@ class DeviceMonitorApp:
             value=self._sec_to_interval_label(self.db.settings.scan_interval_sec)
         )
         interval_cb = ttk.Combobox(
-            auto_row,
+            auto_ctrl,
             textvariable=self.interval_var,
             values=list(INTERVAL_OPTIONS.keys()),
             width=10,
@@ -1463,67 +1697,24 @@ class DeviceMonitorApp:
         interval_cb.pack(side=tk.LEFT)
         interval_cb.bind("<<ComboboxSelected>>", lambda _e: self._on_settings_changed())
 
-        # Card 2: Windows 11 Notifications
-        notif_card = ttk.LabelFrame(
-            view, text="Windows 11 Notifications", style="Card.TLabelframe"
+        # Card 2: Appearance & Network Environment
+        env_outer, env_card = self._create_surface_card(
+            stack, title="Appearance & Network Environment", padding=16
         )
-        notif_card.grid(row=2, column=0, sticky="ew", pady=(0, 12))
+        env_outer.pack(fill=tk.X, pady=(0, 12))
 
-        self.toast_var = tk.BooleanVar(value=self.db.settings.toast_notifications)
-        ttk.Checkbutton(
-            notif_card,
-            text="Send Windows 11 Toast notifications on parameter changes",
-            variable=self.toast_var,
-            command=self._on_settings_changed,
-        ).pack(side=tk.LEFT, padx=(0, 12))
-
-        ttk.Button(
-            notif_card,
-            text="🔔 Test Alert",
-            style="Secondary.TButton",
-            command=self._test_toast,
-        ).pack(side=tk.LEFT)
-
-        # Card 3: Data Import / Export
-        io_card = ttk.LabelFrame(
-            view, text="Device Database Import / Export", style="Card.TLabelframe"
+        env_row = ttk.Frame(env_card, style="CardBody.TFrame")
+        env_row.pack(fill=tk.X, pady=(0, 10))
+        env_meta = ttk.Frame(env_row, style="CardBody.TFrame")
+        env_meta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 16))
+        ttk.Label(env_meta, text="Network Environment Profile", style="CardBold.TLabel").pack(
+            anchor=tk.W
         )
-        io_card.grid(row=3, column=0, sticky="ew", pady=(0, 12))
+        env_desc = "Isolated device database, change history, and subnet per network"
+        if os.environ.get("DEVICE_MONITOR_ENV", "").strip():
+            env_desc += " (startup default from DEVICE_MONITOR_ENV)"
+        ttk.Label(env_meta, text=env_desc, style="CardMuted.TLabel").pack(anchor=tk.W)
 
-        ttk.Label(
-            io_card,
-            text="Export or import basic device master data (MAC, Name, IP, Notes) as Excel-compatible CSV or JSON.",
-        ).pack(anchor=tk.W, pady=(0, 8))
-
-        io_btns = ttk.Frame(io_card)
-        io_btns.pack(anchor=tk.W)
-        ttk.Button(
-            io_btns,
-            text="📤 Export Devices...",
-            style="Secondary.TButton",
-            command=self._export_devices_dialog,
-        ).pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Button(
-            io_btns,
-            text="📥 Import Devices...",
-            style="Secondary.TButton",
-            command=self._import_devices_dialog,
-        ).pack(side=tk.LEFT)
-
-        # Card 4: Appearance & Network Environment Profile (Home / Lab / Office)
-        env_card = ttk.LabelFrame(
-            view, text="Appearance & Network Environment", style="Card.TLabelframe"
-        )
-        env_card.grid(row=4, column=0, sticky="ew")
-
-        ttk.Label(
-            env_card,
-            text="Each environment keeps its own device database, change history, subnet, and scan settings.",
-        ).pack(anchor=tk.W, pady=(0, 8))
-
-        env_row = ttk.Frame(env_card)
-        env_row.pack(anchor=tk.W, pady=(0, 8))
-        ttk.Label(env_row, text="Active Environment:").pack(side=tk.LEFT, padx=(0, 8))
         self.env_var = tk.StringVar(value=self._active_environment)
         env_cb = ttk.Combobox(
             env_row,
@@ -1532,19 +1723,22 @@ class DeviceMonitorApp:
             width=12,
             state="readonly",
         )
-        env_cb.pack(side=tk.LEFT, padx=(0, 12))
+        env_cb.pack(side=tk.RIGHT)
         env_cb.bind("<<ComboboxSelected>>", lambda _e: self._on_environment_changed())
 
-        if os.environ.get("DEVICE_MONITOR_ENV", "").strip():
-            ttk.Label(
-                env_row,
-                text="(Startup default from DEVICE_MONITOR_ENV)",
-                style="Warning.TLabel",
-            ).pack(side=tk.LEFT)
+        ttk.Separator(env_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
 
-        theme_row = ttk.Frame(env_card)
-        theme_row.pack(anchor=tk.W)
-        ttk.Label(theme_row, text="Theme:").pack(side=tk.LEFT, padx=(0, 8))
+        theme_row = ttk.Frame(env_card, style="CardBody.TFrame")
+        theme_row.pack(fill=tk.X)
+        theme_meta = ttk.Frame(theme_row, style="CardBody.TFrame")
+        theme_meta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 16))
+        ttk.Label(theme_meta, text="App Theme", style="CardBold.TLabel").pack(anchor=tk.W)
+        ttk.Label(
+            theme_meta,
+            text="Follow Windows 11 system theme or force Light / Dark Mode",
+            style="CardMuted.TLabel",
+        ).pack(anchor=tk.W)
+
         self.theme_var = tk.StringVar(value=self._theme_mode)
         theme_cb = ttk.Combobox(
             theme_row,
@@ -1553,8 +1747,74 @@ class DeviceMonitorApp:
             width=12,
             state="readonly",
         )
-        theme_cb.pack(side=tk.LEFT)
+        theme_cb.pack(side=tk.RIGHT)
         theme_cb.bind("<<ComboboxSelected>>", lambda _e: self._on_theme_changed())
+
+        # Card 3: Notifications & Data Management
+        util_outer, util_card = self._create_surface_card(
+            stack, title="Notifications & Data Management", padding=16
+        )
+        util_outer.pack(fill=tk.X)
+
+        notif_row = ttk.Frame(util_card, style="CardBody.TFrame")
+        notif_row.pack(fill=tk.X, pady=(0, 10))
+        notif_meta = ttk.Frame(notif_row, style="CardBody.TFrame")
+        notif_meta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 16))
+        ttk.Label(notif_meta, text="Windows 11 Toast Notifications", style="CardBold.TLabel").pack(
+            anchor=tk.W
+        )
+        ttk.Label(
+            notif_meta,
+            text="Show native alerts when devices go online/offline or change IP/ports",
+            style="CardMuted.TLabel",
+        ).pack(anchor=tk.W)
+
+        notif_ctrl = ttk.Frame(notif_row, style="CardBody.TFrame")
+        notif_ctrl.pack(side=tk.RIGHT)
+        self.toast_var = tk.BooleanVar(value=self.db.settings.toast_notifications)
+        ttk.Checkbutton(
+            notif_ctrl,
+            text="Enabled",
+            variable=self.toast_var,
+            style="Card.TCheckbutton",
+            command=self._on_settings_changed,
+        ).pack(side=tk.LEFT, padx=(0, 10))
+        ttk.Button(
+            notif_ctrl,
+            text="Test Alert",
+            style="Secondary.TButton",
+            command=self._test_toast,
+        ).pack(side=tk.LEFT)
+
+        ttk.Separator(util_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
+
+        io_row = ttk.Frame(util_card, style="CardBody.TFrame")
+        io_row.pack(fill=tk.X)
+        io_meta = ttk.Frame(io_row, style="CardBody.TFrame")
+        io_meta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 16))
+        ttk.Label(io_meta, text="Import / Export Devices", style="CardBold.TLabel").pack(
+            anchor=tk.W
+        )
+        ttk.Label(
+            io_meta,
+            text="Backup or migrate master device data (MAC, Name, IP, Notes) as CSV or JSON",
+            style="CardMuted.TLabel",
+        ).pack(anchor=tk.W)
+
+        io_btns = ttk.Frame(io_row, style="CardBody.TFrame")
+        io_btns.pack(side=tk.RIGHT)
+        ttk.Button(
+            io_btns,
+            text="Export...",
+            style="Secondary.TButton",
+            command=self._export_devices_dialog,
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(
+            io_btns,
+            text="Import...",
+            style="Secondary.TButton",
+            command=self._import_devices_dialog,
+        ).pack(side=tk.LEFT)
 
     # ------------------------------------------------------------------
     # View 4: About & System Info (Traceability)
@@ -1566,54 +1826,69 @@ class DeviceMonitorApp:
         view.columnconfigure(0, weight=1)
         self._views["about"] = view
 
+        header = ttk.Frame(view)
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 14))
         ttk.Label(
-            view, text="About & System Information", style="PageTitle.TLabel"
-        ).grid(row=0, column=0, sticky="w", pady=(0, 12))
+            header, text="About Network Device Monitor", style="PageTitle.TLabel"
+        ).pack(side=tk.LEFT)
+        ttk.Label(
+            header,
+            text=f"v{self.build_info.version}",
+            style="VersionPill.TLabel",
+        ).pack(side=tk.LEFT, padx=(10, 0))
 
-        info_card = ttk.LabelFrame(
-            view, text="Build & Runtime Traceability", style="Card.TLabelframe"
+        info_outer, info_card = self._create_surface_card(
+            view, title="Build & Runtime Traceability", padding=16
         )
-        info_card.grid(row=1, column=0, sticky="ew", pady=(0, 12))
-        info_card.columnconfigure(0, weight=1)
+        info_outer.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+
+        text_wrap = ttk.Frame(info_card, style="CardBody.TFrame")
+        text_wrap.pack(fill=tk.X, pady=(0, 12))
+        text_wrap.columnconfigure(0, weight=1)
 
         self.system_info_text = tk.Text(
-            info_card,
+            text_wrap,
             height=10,
             font=self.font_mono,
             wrap=tk.NONE,
             relief=tk.FLAT,
             borderwidth=0,
-            bg=self._palette["field_bg"],
+            bg=self._palette["surface"],
             fg=self._palette["fg"],
             insertbackground=self._palette["fg"],
             selectbackground=self._palette["select_bg"],
             selectforeground=self._palette["select_fg"],
         )
+        info_scroll_x = ttk.Scrollbar(
+            text_wrap, orient=tk.HORIZONTAL, command=self.system_info_text.xview
+        )
+        self.system_info_text.configure(xscrollcommand=info_scroll_x.set)
         self.system_info_text.insert("1.0", self.build_info.format_system_info())
         self.system_info_text.configure(state=tk.DISABLED)
-        self.system_info_text.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        self.system_info_text.grid(row=0, column=0, sticky="ew")
+        info_scroll_x.grid(row=1, column=0, sticky="ew", pady=(4, 0))
 
-        about_btns = ttk.Frame(info_card)
-        about_btns.grid(row=1, column=0, sticky="w")
+        about_btns = ttk.Frame(info_card, style="CardBody.TFrame")
+        about_btns.pack(anchor=tk.W)
 
         # Single Primary Action for the About view
         ttk.Button(
             about_btns,
-            text="📋 Copy System Info",
+            text="Copy System Info",
             style="Primary.TButton",
             command=self._copy_build_info,
         ).pack(side=tk.LEFT, padx=(0, 8))
 
         ttk.Button(
             about_btns,
-            text="📂 Open Config Folder",
+            text="Open Config Folder",
             style="Secondary.TButton",
             command=self._open_config_folder,
         ).pack(side=tk.LEFT, padx=(0, 8))
 
         ttk.Button(
             about_btns,
-            text="📂 Open Log Folder",
+            text="Open Log Folder",
             style="Secondary.TButton",
             command=self._open_log_folder,
         ).pack(side=tk.LEFT)
@@ -1830,7 +2105,6 @@ class DeviceMonitorApp:
             self.edit_dhcp_label.configure(style="TLabel")
             self.edit_notes_var.set("")
             self.edit_saved_var.set(True)
-            self.wol_btn.configure(state=tk.DISABLED)
             self._render_web_buttons(None)
 
         self._schedule_auto_scan_if_enabled()
@@ -1957,17 +2231,27 @@ class DeviceMonitorApp:
         alert_count = sum(1 for d in all_devices if d.has_unacknowledged_change)
         dhcp_devs = [d for d in all_devices if d.online and d.is_dhcp_server]
         if len(dhcp_devs) == 1:
-            dhcp_summary = f"👑 DHCP: {dhcp_devs[0].ip}"
+            dhcp_summary = f"DHCP: {dhcp_devs[0].ip}"
+            dhcp_tile_val = dhcp_devs[0].ip
         elif len(dhcp_devs) > 1:
-            dhcp_summary = f"⚠ DHCP: {len(dhcp_devs)}!"
+            dhcp_summary = f"DHCP: {len(dhcp_devs)}!"
+            dhcp_tile_val = f"{len(dhcp_devs)} servers!"
         else:
             dhcp_summary = "DHCP: —"
+            dhcp_tile_val = "—"
 
         self.summary_var.set(
             f"Total: {total_count}  |  Saved: {saved_count}  |  "
             f"Online: {online_count}  |  Offline: {offline_saved_count}  |  "
-            f"{dhcp_summary}  |  ⚠ {alert_count}"
+            f"{dhcp_summary}  |  Alerts: {alert_count}"
         )
+        if self._kpi_tiles:
+            self._kpi_tiles["online"]["val_var"].set(str(online_count))  # type: ignore[union-attr]
+            self._kpi_tiles["saved"]["val_var"].set(str(saved_count))  # type: ignore[union-attr]
+            self._kpi_tiles["offline"]["val_var"].set(str(offline_saved_count))  # type: ignore[union-attr]
+            self._kpi_tiles["alerts"]["val_var"].set(str(alert_count))  # type: ignore[union-attr]
+            self._kpi_tiles["dhcp"]["val_var"].set(dhcp_tile_val)  # type: ignore[union-attr]
+            self._update_kpi_tile_styles()
 
         filtered: list[Device] = []
         for dev in all_devices:
@@ -1991,9 +2275,9 @@ class DeviceMonitorApp:
         filtered.sort(key=self._device_sort_key, reverse=self._sort_desc)
 
         self.tree.delete(*self.tree.get_children())
-        for dev in filtered:
+        for idx, dev in enumerate(filtered):
             status_str = self._format_status(dev)
-            saved_str = "★ Saved" if dev.saved else "Discovered"
+            saved_str = "Saved" if dev.saved else "Discovered"
             ports_str = (
                 ", ".join(map(str, dev.open_ports)) if dev.open_ports else "—"
             )
@@ -2003,7 +2287,7 @@ class DeviceMonitorApp:
                 f"Seen: {dev.last_seen}" if dev.last_seen else "Never seen"
             )
 
-            tag = self._row_tag(dev)
+            tag = self._row_tag(dev, idx)
             self.tree.insert(
                 "",
                 tk.END,
@@ -2027,18 +2311,17 @@ class DeviceMonitorApp:
 
     @staticmethod
     def _format_status(dev: Device) -> str:
-        prefix = "⚠ " if dev.has_unacknowledged_change else ""
+        prefix = "! " if dev.has_unacknowledged_change else ""
         state = "● Online" if dev.online else "○ Offline"
-        dhcp_badge = " 👑 DHCP" if (dev.online and dev.is_dhcp_server) else ""
+        dhcp_badge = " · DHCP" if (dev.online and dev.is_dhcp_server) else ""
         return f"{prefix}{state}{dhcp_badge}"
 
     @staticmethod
-    def _row_tag(dev: Device) -> str:
+    def _row_tag(dev: Device, row_idx: int = 0) -> str:
         if dev.has_unacknowledged_change:
             return "changed"
-        if dev.saved:
-            return "online_saved" if dev.online else "offline_saved"
-        return "unsaved_online" if dev.online else "unsaved_offline"
+        parity = "even" if row_idx % 2 == 0 else "odd"
+        return f"row_{parity}" if dev.online else f"row_{parity}_offline"
 
     def _apply_visible_history_columns(self) -> None:
         visible = [
@@ -2314,10 +2597,24 @@ class DeviceMonitorApp:
         self._populate_form(dev)
         self._render_web_buttons(dev)
 
+    def _clear_field_error(self, field: str) -> None:
+        if field == "name":
+            self.name_error_var.set("")
+            if hasattr(self, "name_error_label"):
+                self.name_error_label.grid_remove()
+        elif field == "mac":
+            self.mac_error_var.set("")
+            if hasattr(self, "mac_error_label"):
+                self.mac_error_label.grid_remove()
+        elif field == "ip":
+            self.ip_error_var.set("")
+            if hasattr(self, "ip_error_label"):
+                self.ip_error_label.grid_remove()
+
     def _clear_form_errors(self) -> None:
-        self.name_error_var.set("")
-        self.mac_error_var.set("")
-        self.ip_error_var.set("")
+        self._clear_field_error("name")
+        self._clear_field_error("mac")
+        self._clear_field_error("ip")
 
     def _clear_subnet_error(self) -> None:
         self.subnet_error_var.set("")
@@ -2332,20 +2629,16 @@ class DeviceMonitorApp:
         self.edit_ip_var.set(dev.ip)
         self.edit_hostname_var.set(dev.hostname or "—")
         if dev.online and dev.is_dhcp_server:
-            self.edit_dhcp_var.set("👑 Active DHCP Server")
-            self.edit_dhcp_label.configure(style="Success.TLabel")
+            self.edit_dhcp_var.set("Active DHCP Server")
+            self.edit_dhcp_label.configure(style="CardSuccess.TLabel")
         elif dev.is_dhcp_server:
             self.edit_dhcp_var.set("Last known DHCP Server (Offline)")
-            self.edit_dhcp_label.configure(style="Warning.TLabel")
+            self.edit_dhcp_label.configure(style="CardWarning.TLabel")
         else:
             self.edit_dhcp_var.set("No")
-            self.edit_dhcp_label.configure(style="TLabel")
+            self.edit_dhcp_label.configure(style="Card.TLabel")
         self.edit_notes_var.set(dev.notes)
         self.edit_saved_var.set(True if dev.saved else True)
-        if dev.saved and not dev.online:
-            self.wol_btn.configure(state=tk.NORMAL)
-        else:
-            self.wol_btn.configure(state=tk.DISABLED)
 
     def _render_web_buttons(self, dev: Device | None) -> None:
         for child in self.web_buttons_container.winfo_children():
@@ -2354,7 +2647,8 @@ class DeviceMonitorApp:
         if dev is None:
             ttk.Label(
                 self.web_buttons_container,
-                text="Select a device in the table to view its open ports and launch its management interface.",
+                text="Select a device in the table to inspect open ports and launch management interfaces.",
+                style="CardMuted.TLabel",
                 wraplength=260,
             ).pack(anchor=tk.W, pady=6)
             return
@@ -2363,62 +2657,109 @@ class DeviceMonitorApp:
         ttk.Label(
             self.web_buttons_container,
             text=header_text,
-            font=self.font_body_bold,
+            style="CardBold.TLabel",
         ).pack(anchor=tk.W, pady=(0, 8))
 
-        if dev.saved and not dev.online:
-            wol_frame = ttk.Frame(self.web_buttons_container)
+        if not dev.online:
+            wol_frame = ttk.Frame(self.web_buttons_container, style="CardBody.TFrame")
             wol_frame.pack(fill=tk.X, pady=(0, 8))
             ttk.Label(
                 wol_frame,
-                text="Saved device is currently Offline:",
-                style="Error.TLabel",
-            ).pack(anchor=tk.W, pady=(0, 4))
-            ttk.Button(
-                wol_frame,
-                text=f"⚡ Wake-on-LAN ({dev.mac})",
-                style="Secondary.TButton",
-                command=lambda d=dev: self._send_wol_to_device(d),
-            ).pack(fill=tk.X)
+                text="Device is currently Offline. Port and web links are unavailable.",
+                style="CardError.TLabel",
+                wraplength=260,
+            ).pack(anchor=tk.W, pady=(0, 8))
+            if is_valid_mac(dev.mac):
+                ttk.Button(
+                    wol_frame,
+                    text=f"Send Wake-on-LAN ({dev.mac})",
+                    style="Secondary.TButton",
+                    command=lambda d=dev: self._send_wol_to_device(d),
+                ).pack(fill=tk.X, pady=(0, 6))
+            if dev.open_ports:
+                last_ports = ", ".join(map(str, dev.open_ports))
+                ttk.Label(
+                    wol_frame,
+                    text=f"Last known open ports: {last_ports}",
+                    style="CardMuted.TLabel",
+                    wraplength=260,
+                ).pack(anchor=tk.W)
+            return
 
         urls = dev.web_urls()
+        # Always reserve bottom space for direct HTTP/HTTPS buttons first so they are never clipped
+        if dev.ip:
+            direct_frame = ttk.Frame(self.web_buttons_container, style="CardBody.TFrame")
+            direct_frame.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            direct_frame.columnconfigure(0, weight=1)
+            direct_frame.columnconfigure(1, weight=1)
+            ttk.Button(
+                direct_frame,
+                text=f"http://{dev.ip}",
+                style="Secondary.TButton",
+                command=lambda ip=dev.ip: webbrowser.open(f"http://{ip}"),
+            ).grid(row=0, column=0, sticky="ew", padx=(0, 4))
+            ttk.Button(
+                direct_frame,
+                text=f"https://{dev.ip}",
+                style="Secondary.TButton",
+                command=lambda ip=dev.ip: webbrowser.open(f"https://{ip}"),
+            ).grid(row=0, column=1, sticky="ew", padx=(4, 0))
+
         if urls:
             ttk.Label(
                 self.web_buttons_container,
                 text=f"Open ports ({len(urls)}) — click to launch:",
+                style="CardMuted.TLabel",
             ).pack(anchor=tk.W, pady=(0, 6))
 
-            canvas_frame = ttk.Frame(self.web_buttons_container)
+            canvas_frame = ttk.Frame(self.web_buttons_container, style="CardBody.TFrame")
             canvas_frame.pack(fill=tk.BOTH, expand=True)
 
             canvas = tk.Canvas(
                 canvas_frame,
                 borderwidth=0,
                 highlightthickness=0,
-                height=140,
-                bg=self._palette["bg"],
+                height=1,
+                bg=self._palette["surface"],
             )
             scrollbar = ttk.Scrollbar(
                 canvas_frame, orient=tk.VERTICAL, command=canvas.yview
             )
-            ports_inner = ttk.Frame(canvas)
-
-            ports_inner.bind(
-                "<Configure>",
-                lambda _e: canvas.configure(scrollregion=canvas.bbox("all")),
-            )
+            ports_inner = ttk.Frame(canvas, style="CardBody.TFrame")
             canvas_window = canvas.create_window(
                 (0, 0), window=ports_inner, anchor="nw"
             )
-            canvas.bind(
-                "<Configure>",
-                lambda e: canvas.itemconfigure(canvas_window, width=e.width),
-            )
+
+            def _sync_scroll_state(_event: object = None) -> None:
+                bbox = canvas.bbox("all")
+                if bbox is None:
+                    return
+                canvas.configure(scrollregion=bbox)
+                content_h = bbox[3] - bbox[1]
+                view_h = canvas.winfo_height()
+                if content_h > view_h > 1:
+                    if not scrollbar.winfo_ismapped():
+                        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+                else:
+                    if scrollbar.winfo_ismapped():
+                        scrollbar.pack_forget()
+
+            def _on_canvas_configure(event: tk.Event) -> None:
+                canvas.itemconfigure(canvas_window, width=event.width)
+                _sync_scroll_state()
+
+            def _on_mousewheel(event: tk.Event) -> None:
+                if scrollbar.winfo_ismapped():
+                    canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+            ports_inner.bind("<Configure>", _sync_scroll_state)
+            canvas.bind("<Configure>", _on_canvas_configure)
+            canvas.bind("<MouseWheel>", _on_mousewheel)
+            ports_inner.bind("<MouseWheel>", _on_mousewheel)
             canvas.configure(yscrollcommand=scrollbar.set)
 
             canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-            if len(urls) > 4:
-                scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
             cols = 2 if len(urls) > 2 else 1
             for col_idx in range(cols):
@@ -2436,6 +2777,7 @@ class DeviceMonitorApp:
                         ip, p, u
                     ),
                 )
+                btn.bind("<MouseWheel>", _on_mousewheel)
                 r, c = divmod(idx, cols)
                 pad_x = (
                     (0, 4)
@@ -2447,24 +2789,9 @@ class DeviceMonitorApp:
             ttk.Label(
                 self.web_buttons_container,
                 text="No open ports detected in last scan.\nTry opening HTTP/HTTPS directly:",
+                style="CardMuted.TLabel",
                 wraplength=260,
             ).pack(anchor=tk.W, pady=(0, 8))
-
-        if dev.ip:
-            direct_frame = ttk.Frame(self.web_buttons_container)
-            direct_frame.pack(fill=tk.X, pady=(8, 0))
-            direct_frame.columnconfigure(0, weight=1)
-            direct_frame.columnconfigure(1, weight=1)
-            ttk.Button(
-                direct_frame,
-                text=f"🌐 http://{dev.ip}",
-                command=lambda ip=dev.ip: webbrowser.open(f"http://{ip}"),
-            ).grid(row=0, column=0, sticky="ew", padx=(0, 4))
-            ttk.Button(
-                direct_frame,
-                text=f"🔒 https://{dev.ip}",
-                command=lambda ip=dev.ip: webbrowser.open(f"https://{ip}"),
-            ).grid(row=0, column=1, sticky="ew", padx=(4, 0))
 
     @staticmethod
     def _format_port_button_label(port: int, url: str, compact: bool = False) -> str:
@@ -2689,10 +3016,9 @@ class DeviceMonitorApp:
         self.edit_ip_var.set("")
         self.edit_hostname_var.set("—")
         self.edit_dhcp_var.set("No")
-        self.edit_dhcp_label.configure(style="TLabel")
+        self.edit_dhcp_label.configure(style="Card.TLabel")
         self.edit_notes_var.set("")
         self.edit_saved_var.set(True)
-        self.wol_btn.configure(state=tk.DISABLED)
         self._render_web_buttons(None)
         self.name_entry.focus_set()
 
@@ -2707,11 +3033,13 @@ class DeviceMonitorApp:
         has_error = False
         if not name:
             self.name_error_var.set("Device Name is required.")
+            self.name_error_label.grid(row=1, column=1, columnspan=2, sticky=tk.W, pady=(0, 6))
             self.name_entry.focus_set()
             has_error = True
 
         if not is_valid_mac(raw_mac):
             self.mac_error_var.set("Enter a valid MAC (e.g. AA:BB:CC:DD:EE:FF).")
+            self.mac_error_label.grid(row=3, column=1, columnspan=2, sticky=tk.W, pady=(0, 6))
             if not has_error:
                 self.mac_entry.focus_set()
             has_error = True
@@ -2721,6 +3049,7 @@ class DeviceMonitorApp:
                 ipaddress.IPv4Address(ip)
             except ValueError:
                 self.ip_error_var.set(f"'{ip}' is not a valid IPv4 address.")
+                self.ip_error_label.grid(row=6, column=1, columnspan=2, sticky=tk.W, pady=(0, 6))
                 if not has_error:
                     self.ip_entry.focus_set()
                 has_error = True
@@ -2915,7 +3244,7 @@ class DeviceMonitorApp:
 
         self._is_scanning = True
         self._cancel_scan = False
-        self.scan_btn.configure(state=tk.DISABLED, text="⏳ Scanning...")
+        self.scan_btn.configure(state=tk.DISABLED, text="Scanning...")
         self.progress_bar.configure(mode="determinate")
         self.progress_var.set(0.02)
         self.cancel_scan_btn.configure(state=tk.NORMAL)
@@ -2969,7 +3298,7 @@ class DeviceMonitorApp:
 
     def _reset_scan_ui(self) -> None:
         self._is_scanning = False
-        self.scan_btn.configure(state=tk.NORMAL, text="🔍 Scan Network")
+        self.scan_btn.configure(state=tk.NORMAL, text="Scan Network")
         self.cancel_scan_btn.pack_forget()
 
     def _on_scan_complete(self, results: list[dict], was_cancelled: bool = False) -> None:
@@ -3025,7 +3354,7 @@ class DeviceMonitorApp:
         ports = list(self.db.settings.ports)
         self._is_rescanning = True
         self._cancel_rescan = False
-        self.rescan_btn.configure(state=tk.DISABLED, text="⏳ Rescanning...")
+        self.rescan_btn.configure(state=tk.DISABLED, text="Rescanning...")
         self.progress_bar.configure(mode="indeterminate")
         self.progress_bar.start(12)
         self.cancel_scan_btn.configure(state=tk.NORMAL)
@@ -3063,7 +3392,7 @@ class DeviceMonitorApp:
 
     def _finish_rescan_ui(self) -> None:
         self._is_rescanning = False
-        self.rescan_btn.configure(state=tk.NORMAL, text="🔄 Rescan Device")
+        self.rescan_btn.configure(state=tk.NORMAL, text="Rescan")
         self.progress_bar.stop()
         self.progress_bar.configure(mode="determinate")
         self.progress_var.set(0.0)
