@@ -1,0 +1,156 @@
+<#
+.SYNOPSIS
+    Builds the standalone Windows 11 DeviceMonitor executable with embedded build metadata.
+
+.DESCRIPTION
+    Generates deterministic build metadata (device_monitor/_build_info.py) from pyproject.toml
+    and Git state (including -dirty flag and UTC build timestamp), then packages the application
+    into dist/DeviceMonitor.exe using PyInstaller and app.manifest (PerMonitorV2 High-DPI).
+
+.PARAMETER BuildNumber
+    Optional explicit build number override (defaults to CI BUILD_NUMBER / Git commit count).
+
+.PARAMETER Clean
+    Removes previous build/ and dist/ directories before packaging (safely checks ReparsePoints).
+
+.PARAMETER SkipPackage
+    Generates device_monitor/_build_info.py only without invoking PyInstaller.
+
+.EXAMPLE
+    .\build.ps1 -Clean
+#>
+[CmdletBinding(SupportsShouldProcess = $true)]
+param(
+    [Parameter()]
+    [string]$BuildNumber = "",
+
+    [Parameter()]
+    [switch]$Clean,
+
+    [Parameter()]
+    [switch]$SkipPackage
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+function Invoke-NativeCommand {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$FilePath,
+
+        [Parameter()]
+        [string[]]$Arguments = @()
+    )
+
+    Write-Verbose ("Executing: {0} {1}" -f $FilePath, ($Arguments -join " "))
+    & $FilePath @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw ("Command '{0}' failed with exit code {1}." -f $FilePath, $LASTEXITCODE)
+    }
+}
+
+function Test-ReparsePoint {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$LiteralPath
+    )
+
+    if (-not (Test-Path -LiteralPath $LiteralPath)) {
+        return $false
+    }
+    $item = Get-Item -LiteralPath $LiteralPath -Force
+    return (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+}
+
+function Remove-DirectorySafely {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$LiteralPath
+    )
+
+    if (-not (Test-Path -LiteralPath $LiteralPath)) {
+        return
+    }
+    if (Test-ReparsePoint -LiteralPath $LiteralPath) {
+        throw ("Refusing to recursively remove reparse point / junction: {0}" -f $LiteralPath)
+    }
+    if ($PSCmdlet.ShouldProcess($LiteralPath, "Remove build directory")) {
+        Remove-Item -LiteralPath $LiteralPath -Recurse -Force
+    }
+}
+
+$repoRoot = $PSScriptRoot
+$generatorScript = Join-Path -Path $repoRoot -ChildPath (Join-Path -Path "scripts" -ChildPath "generate_build_info.py")
+$buildInfoOutput = Join-Path -Path $repoRoot -ChildPath (Join-Path -Path "device_monitor" -ChildPath "_build_info.py")
+$specPath = Join-Path -Path $repoRoot -ChildPath "device_monitor.spec"
+$buildDir = Join-Path -Path $repoRoot -ChildPath "build"
+$distDir = Join-Path -Path $repoRoot -ChildPath "dist"
+$artifactPath = Join-Path -Path $distDir -ChildPath "DeviceMonitor.exe"
+
+if (-not (Test-Path -LiteralPath $generatorScript)) {
+    throw ("Build metadata generator not found: {0}" -f $generatorScript)
+}
+if (-not (Test-Path -LiteralPath $specPath)) {
+    throw ("PyInstaller spec file not found: {0}" -f $specPath)
+}
+
+if ($Clean) {
+    Remove-DirectorySafely -LiteralPath $buildDir
+    Remove-DirectorySafely -LiteralPath $distDir
+}
+
+# 1. Generate deterministic build metadata
+$genArgs = @("run", $generatorScript, "--repo-root", $repoRoot, "--output", $buildInfoOutput)
+if ($BuildNumber.Trim().Length -gt 0) {
+    $genArgs += @("--build-number", $BuildNumber.Trim())
+}
+
+if ($PSCmdlet.ShouldProcess($buildInfoOutput, "Generate build metadata")) {
+    Write-Information "Generating device_monitor/_build_info.py..." -InformationAction Continue
+    Invoke-NativeCommand -FilePath "uv" -Arguments $genArgs
+}
+
+if ($SkipPackage) {
+    return [PSCustomObject]@{
+        ArtifactPath  = $null
+        BuildInfoFile = $buildInfoOutput
+        Skipped       = $true
+    }
+}
+
+# 2. Build standalone Windows 11 executable via PyInstaller
+$pyinstallerArgs = @(
+    "run",
+    "--with", "pyinstaller",
+    "pyinstaller",
+    "--noconfirm",
+    "--clean",
+    $specPath
+)
+
+if ($PSCmdlet.ShouldProcess($artifactPath, "Package standalone Windows 11 executable")) {
+    Write-Information "Packaging DeviceMonitor.exe via PyInstaller..." -InformationAction Continue
+    Push-Location -LiteralPath $repoRoot
+    try {
+        Invoke-NativeCommand -FilePath "uv" -Arguments $pyinstallerArgs
+    }
+    finally {
+        Pop-Location
+    }
+
+    if (-not (Test-Path -LiteralPath $artifactPath)) {
+        throw ("Expected build artifact was not created: {0}" -f $artifactPath)
+    }
+
+    $artifactItem = Get-Item -LiteralPath $artifactPath
+    [PSCustomObject]@{
+        ArtifactPath  = $artifactItem.FullName
+        SizeMB        = [Math]::Round($artifactItem.Length / 1MB, 2)
+        BuildInfoFile = $buildInfoOutput
+        Skipped       = $false
+    }
+}

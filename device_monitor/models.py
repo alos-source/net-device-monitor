@@ -194,6 +194,7 @@ class AppSettings:
     history_sort_desc: bool = True
     history_hidden_columns: list[str] = field(default_factory=list)
     environment: str = "Home"
+    theme_mode: str = "System"
     last_export_dir: str = ""
     last_import_dir: str = ""
 
@@ -243,6 +244,9 @@ class AppSettings:
             "office": "Office",
         }
         environment = env_map.get(raw_env, "Home")
+        raw_theme = str(data.get("theme_mode", "System") or "System").strip().lower()
+        theme_map = {"system": "System", "light": "Light", "dark": "Dark"}
+        theme_mode = theme_map.get(raw_theme, "System")
 
         return cls(
             ports=ports,
@@ -268,6 +272,7 @@ class AppSettings:
             history_sort_desc=bool(data.get("history_sort_desc", True)),
             history_hidden_columns=history_hidden_columns,
             environment=environment,
+            theme_mode=theme_mode,
             last_export_dir=str(data.get("last_export_dir", "") or "").strip(),
             last_import_dir=str(data.get("last_import_dir", "") or "").strip(),
         )

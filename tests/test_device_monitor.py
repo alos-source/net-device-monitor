@@ -619,6 +619,78 @@ Ethernet adapter Ethernet 2:
             self.assertIn("00:11:32:AA:BB:CC", home_db_reloaded.devices)
             self.assertNotIn("AA:BB:CC:DD:EE:01", home_db_reloaded.devices)
 
+    def test_build_metadata_generator_and_resource_dir(self) -> None:
+        from device_monitor.build_info import APP_DIR, get_resource_dir
+        import importlib.util
+
+        self.assertEqual(get_resource_dir(), APP_DIR)
+
+        gen_path = APP_DIR / "scripts" / "generate_build_info.py"
+        spec = importlib.util.spec_from_file_location("generate_build_info", gen_path)
+        assert spec is not None and spec.loader is not None
+        gen_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen_mod)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            # Non-git directory should cleanly fall back to 'dev' and '-local'
+            info = gen_mod.collect_build_info(repo_root=tmp_path)
+            self.assertEqual(info.git_commit, "dev")
+            self.assertTrue(info.build_number.endswith("-local"))
+            self.assertTrue(info.build_timestamp_utc.endswith("Z"))
+
+            out_file = tmp_path / "_build_info.py"
+            gen_mod.write_build_info(out_file, info)
+            rendered = out_file.read_text(encoding="utf-8")
+            self.assertIn("VERSION = ", rendered)
+            self.assertIn("GIT_COMMIT_DISPLAY = ", rendered)
+            self.assertIn("BUILD_TIMESTAMP_UTC = ", rendered)
+
+    def test_dark_and_light_theme_switching_and_persistence(self) -> None:
+        import tkinter as tk
+        from device_monitor.gui import DARK_PALETTE, LIGHT_PALETTE, DeviceMonitorApp
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "theme_test.json"
+            db1 = DeviceDatabase(db_path)
+            root1 = tk.Tk()
+            root1.withdraw()
+            app1 = DeviceMonitorApp(root1, db1)
+
+            # Switch to Dark Mode live
+            app1.theme_var.set("Dark")
+            app1._on_theme_changed()
+            self.assertTrue(app1._is_dark_mode)
+            self.assertEqual(app1._palette, DARK_PALETTE)
+            self.assertEqual(app1.root.cget("bg"), DARK_PALETTE["bg"])
+            self.assertEqual(
+                app1.system_info_text.cget("bg"), DARK_PALETTE["field_bg"]
+            )
+            self.assertEqual(
+                app1._nav_indicators[app1._active_view].cget("bg"),
+                DARK_PALETTE["accent"],
+            )
+
+            # Switch to Light Mode live
+            app1.theme_var.set("Light")
+            app1._on_theme_changed()
+            self.assertFalse(app1._is_dark_mode)
+            self.assertEqual(app1._palette, LIGHT_PALETTE)
+
+            # Switch back to Dark and persist across restart
+            app1.theme_var.set("Dark")
+            app1._on_theme_changed()
+            app1._on_close()
+
+            db2 = DeviceDatabase(db_path)
+            self.assertEqual(db2.settings.theme_mode, "Dark")
+            root2 = tk.Tk()
+            root2.withdraw()
+            app2 = DeviceMonitorApp(root2, db2)
+            self.assertTrue(app2._is_dark_mode)
+            self.assertEqual(app2.theme_var.get(), "Dark")
+            root2.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

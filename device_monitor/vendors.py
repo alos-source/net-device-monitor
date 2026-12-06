@@ -6,7 +6,9 @@ import json
 from pathlib import Path
 import re
 
-DEFAULT_VENDORS_PATH = Path(__file__).resolve().parent.parent / "mac_vendors.json"
+from .build_info import get_resource_dir
+
+DEFAULT_VENDORS_PATH = get_resource_dir() / "mac_vendors.json"
 
 
 class MacVendorDirectory:

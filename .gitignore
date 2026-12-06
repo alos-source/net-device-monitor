@@ -16,10 +16,16 @@ env/
 
 # Local runtime device database & exports (contains personal MAC/IP network data)
 devices.json
+devices_*.json
+profile.json
 *.json.tmp
+*.json.corrupt
 devices_export.csv
 devices_export.json
 device_monitor.log*
+
+# Auto-generated build metadata
+device_monitor/_build_info.py
 
 # Scratch / IDE / OS files
 task.md

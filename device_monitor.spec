@@ -1,0 +1,60 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""PyInstaller spec for Network Device Monitor (Windows 11 standalone executable).
+
+Bundles read-only static resources (mac_vendors.json) and generated build metadata
+(device_monitor._build_info), while explicitly excluding any user databases,
+logs, or local environment files.
+"""
+
+from pathlib import Path
+
+PROJECT_ROOT = Path(SPECPATH).resolve()
+
+datas = [
+    (str(PROJECT_ROOT / "mac_vendors.json"), "."),
+]
+
+hiddenimports = [
+    "device_monitor._build_info",
+]
+
+a = Analysis(
+    [str(PROJECT_ROOT / "main.py")],
+    pathex=[str(PROJECT_ROOT)],
+    binaries=[],
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[
+        "pytest",
+        "unittest",
+    ],
+    noarchive=False,
+    optimize=0,
+)
+
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    a.binaries,
+    a.datas,
+    [],
+    name="DeviceMonitor",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    runtime_tmpdir=None,
+    console=False,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    manifest=str(PROJECT_ROOT / "app.manifest"),
+)

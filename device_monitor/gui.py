@@ -8,10 +8,144 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import threading
 import tkinter as tk
 from tkinter import filedialog, font as tkfont, messagebox, simpledialog, ttk
 import webbrowser
+
+THEME_MODES: tuple[str, ...] = ("System", "Light", "Dark")
+
+LIGHT_PALETTE: dict[str, str] = {
+    "bg": "#F3F3F3",
+    "surface": "#F3F3F3",
+    "field_bg": "#FFFFFF",
+    "fg": "#1A1A1A",
+    "fg_muted": "#555555",
+    "border": "#D1D1D1",
+    "accent": "#0067C0",
+    "accent_hover": "#1975C5",
+    "accent_fg": "#FFFFFF",
+    "btn_bg": "#FBFBFB",
+    "btn_hover": "#EFEFEF",
+    "btn_disabled_fg": "#999999",
+    "select_bg": "#0067C0",
+    "select_fg": "#FFFFFF",
+    "nav_hover": "#E6E6E6",
+    "nav_active_bg": "#DCEBFB",
+    "nav_active_fg": "#005A9E",
+    "error": "#C42B1C",
+    "success": "#107C10",
+    "warning": "#9D5D00",
+    "row_changed_bg": "#FFF3CD",
+    "row_changed_fg": "#664D03",
+    "row_online_saved_bg": "#E8F5E9",
+    "row_online_saved_fg": "#1B5E20",
+    "row_offline_saved_bg": "#FDECEA",
+    "row_offline_saved_fg": "#842029",
+    "row_unsaved_online_bg": "#EEF4FF",
+    "row_unsaved_online_fg": "#1E3A8A",
+    "row_unsaved_offline_bg": "#F5F5F5",
+    "row_unsaved_offline_fg": "#555555",
+    "hist_ip_bg": "#FFF3CD",
+    "hist_ip_fg": "#1A1A1A",
+    "hist_ports_bg": "#E0F2FE",
+    "hist_ports_fg": "#1A1A1A",
+    "hist_status_bg": "#FDECEA",
+    "hist_status_fg": "#1A1A1A",
+    "hist_new_bg": "#E8F5E9",
+    "hist_new_fg": "#1A1A1A",
+    "hist_dhcp_bg": "#EDE9FE",
+    "hist_dhcp_fg": "#1A1A1A",
+    "hist_conflict_bg": "#F8D7DA",
+    "hist_conflict_fg": "#1A1A1A",
+}
+
+DARK_PALETTE: dict[str, str] = {
+    "bg": "#202020",
+    "surface": "#2B2B2B",
+    "field_bg": "#1F1F1F",
+    "fg": "#F3F3F3",
+    "fg_muted": "#B8B8B8",
+    "border": "#3D3D3D",
+    "accent": "#4CC2FF",
+    "accent_hover": "#62CAFF",
+    "accent_fg": "#000000",
+    "btn_bg": "#333333",
+    "btn_hover": "#3E3E3E",
+    "btn_disabled_fg": "#777777",
+    "select_bg": "#005A9E",
+    "select_fg": "#FFFFFF",
+    "nav_hover": "#2F2F2F",
+    "nav_active_bg": "#2D3A46",
+    "nav_active_fg": "#70CEFF",
+    "error": "#FF99A4",
+    "success": "#6CCB5F",
+    "warning": "#FCE100",
+    "row_changed_bg": "#433519",
+    "row_changed_fg": "#FCE100",
+    "row_online_saved_bg": "#1C3323",
+    "row_online_saved_fg": "#8CE99A",
+    "row_offline_saved_bg": "#3F1D21",
+    "row_offline_saved_fg": "#FF99A4",
+    "row_unsaved_online_bg": "#1B2D44",
+    "row_unsaved_online_fg": "#8CC8FF",
+    "row_unsaved_offline_bg": "#2A2A2A",
+    "row_unsaved_offline_fg": "#B0B0B0",
+    "hist_ip_bg": "#433519",
+    "hist_ip_fg": "#FCE100",
+    "hist_ports_bg": "#1A3242",
+    "hist_ports_fg": "#7CD4FD",
+    "hist_status_bg": "#3F1D21",
+    "hist_status_fg": "#FF99A4",
+    "hist_new_bg": "#1C3323",
+    "hist_new_fg": "#8CE99A",
+    "hist_dhcp_bg": "#302344",
+    "hist_dhcp_fg": "#D0BFFF",
+    "hist_conflict_bg": "#4A181F",
+    "hist_conflict_fg": "#FFA8B2",
+}
+
+
+def detect_windows_dark_mode() -> bool:
+    """Return True if Windows 11/10 user preference is set to Dark Mode for apps."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        ) as key:
+            val, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+            return int(val) == 0
+    except Exception:
+        return False
+
+
+def apply_windows_titlebar_theme(root: tk.Tk, dark: bool) -> None:
+    """Apply Windows 11/10 immersive dark or light titlebar via DwmSetWindowAttribute."""
+    if sys.platform != "win32":
+        return
+    try:
+        root.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
+        if not hwnd:
+            hwnd = root.winfo_id()
+        value = ctypes.c_int(1 if dark else 0)
+        # DWMWA_USE_IMMERSIVE_DARK_MODE == 20 (Win11 / Win10 20H1+), fallback 19
+        for attr in (20, 19):
+            res = ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                ctypes.c_void_p(hwnd),
+                ctypes.c_int(attr),
+                ctypes.byref(value),
+                ctypes.sizeof(value),
+            )
+            if res == 0:
+                break
+    except Exception:
+        pass
 
 from .build_info import (
     BuildInfo,
@@ -140,6 +274,9 @@ class DeviceMonitorApp:
             active_env = detect_environment(self.db.settings.environment)
             self.db.settings.environment = active_env
         self._active_environment: str = active_env
+        self._theme_mode: str = self.db.settings.theme_mode or "System"
+        self._is_dark_mode: bool = self._resolve_dark_mode(self._theme_mode)
+        self._palette: dict[str, str] = DARK_PALETTE if self._is_dark_mode else LIGHT_PALETTE
         self._switching_env: bool = False
         self.root.title("Network Device Monitor — Windows 11")
         self.root.minsize(1024, 680)
@@ -239,12 +376,26 @@ class DeviceMonitorApp:
 
         return ui_family, mono_family
 
+    def _resolve_dark_mode(self, mode: str) -> bool:
+        norm = (mode or "System").strip().lower()
+        if norm == "dark":
+            return True
+        if norm == "light":
+            return False
+        return detect_windows_dark_mode()
+
     def _configure_styles(self) -> None:
         style = ttk.Style(self.root)
-        if "vista" in style.theme_names():
-            style.theme_use("vista")
-        elif "clam" in style.theme_names():
-            style.theme_use("clam")
+        pal = self._palette
+
+        if self._is_dark_mode:
+            if "clam" in style.theme_names():
+                style.theme_use("clam")
+        else:
+            if "vista" in style.theme_names():
+                style.theme_use("vista")
+            elif "clam" in style.theme_names():
+                style.theme_use("clam")
 
         self.ui_font_family, self.mono_font_family = self._resolve_fonts()
 
@@ -257,32 +408,194 @@ class DeviceMonitorApp:
         self.font_mono_small = (self.mono_font_family, 8)
 
         self.root.option_add("*Font", self.font_body)
+        self.root.configure(bg=pal["bg"])
 
-        style.configure("Treeview", font=self.font_body, rowheight=28)
-        style.configure("Treeview.Heading", font=self.font_body_bold)
-        style.configure("Mono.Treeview", font=self.font_mono, rowheight=26)
-        style.configure("Mono.Treeview.Heading", font=self.font_body_bold)
+        if self._is_dark_mode:
+            style.configure(
+                ".",
+                background=pal["bg"],
+                foreground=pal["fg"],
+                fieldbackground=pal["field_bg"],
+                bordercolor=pal["border"],
+                darkcolor=pal["bg"],
+                lightcolor=pal["surface"],
+                troughcolor=pal["field_bg"],
+                selectbackground=pal["select_bg"],
+                selectforeground=pal["select_fg"],
+            )
+            style.configure("TFrame", background=pal["bg"])
+            style.configure("TLabel", background=pal["bg"], foreground=pal["fg"])
+            style.configure(
+                "TLabelframe",
+                background=pal["bg"],
+                bordercolor=pal["border"],
+            )
+            style.configure(
+                "TLabelframe.Label",
+                background=pal["bg"],
+                foreground=pal["fg"],
+            )
+            style.configure("TPanedwindow", background=pal["bg"])
+            style.configure("Sash", sashthickness=5, background=pal["border"])
+            style.configure("TSeparator", background=pal["border"])
+            style.configure(
+                "TCheckbutton",
+                background=pal["bg"],
+                foreground=pal["fg"],
+                indicatorbackground=pal["field_bg"],
+                indicatorforeground=pal["accent"],
+            )
+            style.map(
+                "TCheckbutton",
+                background=[("active", pal["bg"])],
+                foreground=[("disabled", pal["btn_disabled_fg"])],
+            )
+            style.configure(
+                "TEntry",
+                fieldbackground=pal["field_bg"],
+                foreground=pal["fg"],
+                insertcolor=pal["fg"],
+                bordercolor=pal["border"],
+            )
+            style.configure(
+                "TCombobox",
+                fieldbackground=pal["field_bg"],
+                background=pal["btn_bg"],
+                foreground=pal["fg"],
+                arrowcolor=pal["fg"],
+                bordercolor=pal["border"],
+            )
+            style.map(
+                "TCombobox",
+                fieldbackground=[("readonly", pal["field_bg"])],
+                foreground=[("readonly", pal["fg"])],
+                selectbackground=[("readonly", pal["select_bg"])],
+                selectforeground=[("readonly", pal["select_fg"])],
+            )
+            style.configure(
+                "TButton",
+                background=pal["btn_bg"],
+                foreground=pal["fg"],
+                bordercolor=pal["border"],
+            )
+            style.map(
+                "TButton",
+                background=[("active", pal["btn_hover"]), ("disabled", pal["bg"])],
+                foreground=[("disabled", pal["btn_disabled_fg"])],
+            )
+            style.configure(
+                "TMenubutton",
+                background=pal["btn_bg"],
+                foreground=pal["fg"],
+                arrowcolor=pal["fg"],
+                bordercolor=pal["border"],
+                padding=(10, 5),
+            )
+            style.map("TMenubutton", background=[("active", pal["btn_hover"])])
+            style.configure(
+                "TScrollbar",
+                background=pal["btn_bg"],
+                troughcolor=pal["field_bg"],
+                bordercolor=pal["bg"],
+                arrowcolor=pal["fg_muted"],
+            )
+            style.map("TScrollbar", background=[("active", pal["btn_hover"])])
+            style.configure(
+                "TProgressbar",
+                background=pal["accent"],
+                troughcolor=pal["field_bg"],
+                bordercolor=pal["border"],
+            )
+            style.configure(
+                "Treeview",
+                font=self.font_body,
+                rowheight=28,
+                background=pal["field_bg"],
+                fieldbackground=pal["field_bg"],
+                foreground=pal["fg"],
+                bordercolor=pal["border"],
+            )
+            style.configure(
+                "Treeview.Heading",
+                font=self.font_body_bold,
+                background=pal["surface"],
+                foreground=pal["fg"],
+                bordercolor=pal["border"],
+            )
+            style.map(
+                "Treeview.Heading",
+                background=[("active", pal["btn_hover"])],
+            )
+            style.configure(
+                "Mono.Treeview",
+                font=self.font_mono,
+                rowheight=26,
+                background=pal["field_bg"],
+                fieldbackground=pal["field_bg"],
+                foreground=pal["fg"],
+                bordercolor=pal["border"],
+            )
+            style.configure(
+                "Mono.Treeview.Heading",
+                font=self.font_body_bold,
+                background=pal["surface"],
+                foreground=pal["fg"],
+                bordercolor=pal["border"],
+            )
+            style.map(
+                "Treeview",
+                background=[("selected", pal["select_bg"])],
+                foreground=[("selected", pal["select_fg"])],
+            )
+            style.map(
+                "Mono.Treeview",
+                background=[("selected", pal["select_bg"])],
+                foreground=[("selected", pal["select_fg"])],
+            )
+            style.configure(
+                "Primary.TButton",
+                font=self.font_body_bold,
+                padding=(12, 5),
+                background="#0078D4",
+                foreground="#FFFFFF",
+                bordercolor="#0078D4",
+            )
+            style.map(
+                "Primary.TButton",
+                background=[("active", "#198CE5"), ("disabled", pal["btn_bg"])],
+                foreground=[("disabled", pal["btn_disabled_fg"])],
+            )
+            style.configure(
+                "Secondary.TButton",
+                font=self.font_body,
+                padding=(10, 5),
+                background=pal["btn_bg"],
+                foreground=pal["fg"],
+            )
+            style.configure(
+                "Web.TButton",
+                font=self.font_small_bold,
+                padding=(8, 4),
+                background=pal["btn_bg"],
+                foreground=pal["fg"],
+            )
+            style.configure(
+                "StatusCancel.TButton",
+                font=self.font_small,
+                padding=(6, 0),
+                background=pal["btn_bg"],
+                foreground=pal["fg"],
+            )
+        else:
+            style.configure("Treeview", font=self.font_body, rowheight=28)
+            style.configure("Treeview.Heading", font=self.font_body_bold)
+            style.configure("Mono.Treeview", font=self.font_mono, rowheight=26)
+            style.configure("Mono.Treeview.Heading", font=self.font_body_bold)
+            style.configure("Primary.TButton", font=self.font_body_bold, padding=(12, 5))
+            style.configure("Secondary.TButton", font=self.font_body, padding=(10, 5))
+            style.configure("Web.TButton", font=self.font_small_bold, padding=(8, 4))
+            style.configure("StatusCancel.TButton", font=self.font_small, padding=(6, 0))
 
-        # Action hierarchy: max 1 Primary.TButton per view
-        style.configure("Primary.TButton", font=self.font_body_bold, padding=(12, 5))
-        style.configure("Secondary.TButton", font=self.font_body, padding=(10, 5))
-        style.configure("Web.TButton", font=self.font_small_bold, padding=(8, 4))
-        style.configure("StatusCancel.TButton", font=self.font_small, padding=(6, 0))
-
-        # Navigation rail buttons
-        style.configure("Nav.TButton", font=self.font_body, anchor=tk.W, padding=(10, 8))
-        style.configure(
-            "NavActive.TButton", font=self.font_body_bold, anchor=tk.W, padding=(10, 8)
-        )
-        style.configure(
-            "NavCompact.TButton", font=self.font_body, anchor=tk.CENTER, padding=(2, 8)
-        )
-        style.configure(
-            "NavCompactActive.TButton",
-            font=self.font_body_bold,
-            anchor=tk.CENTER,
-            padding=(2, 8),
-        )
         style.configure(
             "NavToggle.TButton", font=self.font_body_bold, anchor=tk.CENTER, padding=(4, 6)
         )
@@ -292,13 +605,15 @@ class DeviceMonitorApp:
         style.configure("Card.TLabelframe.Label", font=self.font_body_bold)
         style.configure("PageTitle.TLabel", font=self.font_title)
         style.configure("Summary.TLabel", font=self.font_small_bold)
-        style.configure("Error.TLabel", font=self.font_small, foreground="#C42B1C")
-        style.configure("Success.TLabel", font=self.font_body_bold, foreground="#107C10")
-        style.configure("Warning.TLabel", font=self.font_body_bold, foreground="#9D5D00")
+        style.configure("Error.TLabel", font=self.font_small, foreground=pal["error"])
+        style.configure("Success.TLabel", font=self.font_body_bold, foreground=pal["success"])
+        style.configure("Warning.TLabel", font=self.font_body_bold, foreground=pal["warning"])
         style.configure("Mono.TEntry", font=self.font_mono)
         style.configure("StatusText.TLabel", font=self.font_small)
         style.configure("StatusMono.TLabel", font=self.font_mono_small)
         style.configure("EnvBadge.TLabel", font=self.font_mono_small, padding=(4, 0))
+
+        apply_windows_titlebar_theme(self.root, self._is_dark_mode)
 
     # ------------------------------------------------------------------
     # Three-Part Grid Layout: Nav Rail + Main Workspace + Bottom Status Bar
@@ -339,16 +654,21 @@ class DeviceMonitorApp:
         return int(round(base * self._dpi_scale()))
 
     def _nav_colors(self) -> dict[str, str]:
-        style = ttk.Style(self.root)
-        base_bg = style.lookup("TFrame", "background") or self.root.cget("bg") or "#F3F3F3"
-        base_fg = style.lookup("TLabel", "foreground") or "#1A1A1A"
+        pal = self._palette
+        if not self._is_dark_mode:
+            style = ttk.Style(self.root)
+            rail_bg = style.lookup("TFrame", "background") or pal["bg"]
+            idle_fg = style.lookup("TLabel", "foreground") or pal["fg"]
+        else:
+            rail_bg = pal["bg"]
+            idle_fg = pal["fg"]
         return {
-            "rail_bg": base_bg,
-            "idle_fg": base_fg,
-            "hover_bg": "#E6E6E6",
-            "active_bg": "#DCEBFB",
-            "active_fg": "#005A9E",
-            "accent": "#0067C0",
+            "rail_bg": rail_bg,
+            "idle_fg": idle_fg,
+            "hover_bg": pal["nav_hover"],
+            "active_bg": pal["nav_active_bg"],
+            "active_fg": pal["nav_active_fg"],
+            "accent": pal["accent"],
         }
 
     def _build_navigation_rail(self) -> None:
@@ -443,6 +763,95 @@ class DeviceMonitorApp:
         self._nav_indicators[view_key].configure(bg=bg)
         self._nav_buttons[view_key].configure(bg=bg)
 
+    def _apply_tree_tag_colors(self) -> None:
+        pal = self._palette
+        if hasattr(self, "tree"):
+            self.tree.tag_configure(
+                "changed", background=pal["row_changed_bg"], foreground=pal["row_changed_fg"]
+            )
+            self.tree.tag_configure(
+                "online_saved",
+                background=pal["row_online_saved_bg"],
+                foreground=pal["row_online_saved_fg"],
+            )
+            self.tree.tag_configure(
+                "offline_saved",
+                background=pal["row_offline_saved_bg"],
+                foreground=pal["row_offline_saved_fg"],
+            )
+            self.tree.tag_configure(
+                "unsaved_online",
+                background=pal["row_unsaved_online_bg"],
+                foreground=pal["row_unsaved_online_fg"],
+            )
+            self.tree.tag_configure(
+                "unsaved_offline",
+                background=pal["row_unsaved_offline_bg"],
+                foreground=pal["row_unsaved_offline_fg"],
+            )
+        if hasattr(self, "hist_tree"):
+            self.hist_tree.tag_configure(
+                "IP_CHANGED", background=pal["hist_ip_bg"], foreground=pal["hist_ip_fg"]
+            )
+            self.hist_tree.tag_configure(
+                "PORTS_CHANGED", background=pal["hist_ports_bg"], foreground=pal["hist_ports_fg"]
+            )
+            self.hist_tree.tag_configure(
+                "STATUS_CHANGED", background=pal["hist_status_bg"], foreground=pal["hist_status_fg"]
+            )
+            self.hist_tree.tag_configure(
+                "NEW_DEVICE", background=pal["hist_new_bg"], foreground=pal["hist_new_fg"]
+            )
+            self.hist_tree.tag_configure(
+                "DHCP_CHANGED", background=pal["hist_dhcp_bg"], foreground=pal["hist_dhcp_fg"]
+            )
+            self.hist_tree.tag_configure(
+                "DHCP_CONFLICT",
+                background=pal["hist_conflict_bg"],
+                foreground=pal["hist_conflict_fg"],
+            )
+
+    def _on_theme_changed(self) -> None:
+        if self._switching_env:
+            return
+        selected = (self.theme_var.get() or "System").strip()
+        if selected not in THEME_MODES:
+            selected = "System"
+        self._apply_theme(selected, persist=True)
+
+    def _apply_theme(self, mode: str, persist: bool = False) -> None:
+        self._theme_mode = mode if mode in THEME_MODES else "System"
+        self._is_dark_mode = self._resolve_dark_mode(self._theme_mode)
+        self._palette = DARK_PALETTE if self._is_dark_mode else LIGHT_PALETTE
+
+        self._configure_styles()
+        self._nav_palette = self._nav_colors()
+        self._update_nav_visuals()
+        self._apply_tree_tag_colors()
+
+        if hasattr(self, "system_info_text"):
+            self.system_info_text.configure(
+                bg=self._palette["field_bg"],
+                fg=self._palette["fg"],
+                insertbackground=self._palette["fg"],
+                selectbackground=self._palette["select_bg"],
+                selectforeground=self._palette["select_fg"],
+            )
+
+        selected_dev = (
+            self.db.devices.get(self._selected_mac) if self._selected_mac else None
+        )
+        if hasattr(self, "web_buttons_container"):
+            self._render_web_buttons(selected_dev)
+
+        if persist:
+            self.db.settings.theme_mode = self._theme_mode
+            self.db.save()
+            resolved_label = "Dark" if self._is_dark_mode else "Light"
+            self.status_var.set(
+                f"Theme set to {self._theme_mode} ({resolved_label} Mode)."
+            )
+
     def _update_nav_visuals(self) -> None:
         pal = self._nav_palette
         for key, icon, label in NAV_ITEMS:
@@ -461,6 +870,8 @@ class DeviceMonitorApp:
                 padx=4 if self._nav_collapsed else 10,
                 bg=row_bg,
                 fg=fg,
+                activebackground=pal["active_bg"],
+                activeforeground=pal["active_fg"],
             )
 
     def _format_nav_label(self, icon: str, label: str) -> str:
@@ -659,12 +1070,7 @@ class DeviceMonitorApp:
             )
             self.tree.column(col, width=width, minwidth=65, anchor=tk.W)
         self._apply_visible_columns()
-
-        self.tree.tag_configure("changed", background="#FFF3CD", foreground="#664D03")
-        self.tree.tag_configure("online_saved", background="#E8F5E9", foreground="#1B5E20")
-        self.tree.tag_configure("offline_saved", background="#FDECEA", foreground="#842029")
-        self.tree.tag_configure("unsaved_online", background="#EEF4FF", foreground="#1E3A8A")
-        self.tree.tag_configure("unsaved_offline", background="#F5F5F5", foreground="#555555")
+        self._apply_tree_tag_colors()
 
         tree_scroll_y = ttk.Scrollbar(
             table_container, orient=tk.VERTICAL, command=self.tree.yview
@@ -973,13 +1379,7 @@ class DeviceMonitorApp:
             self.hist_tree.column(col, width=width, minwidth=70, anchor=tk.W)
         self._update_history_headings()
         self._apply_visible_history_columns()
-
-        self.hist_tree.tag_configure("IP_CHANGED", background="#FFF3CD")
-        self.hist_tree.tag_configure("PORTS_CHANGED", background="#E0F2FE")
-        self.hist_tree.tag_configure("STATUS_CHANGED", background="#FDECEA")
-        self.hist_tree.tag_configure("NEW_DEVICE", background="#E8F5E9")
-        self.hist_tree.tag_configure("DHCP_CHANGED", background="#EDE9FE")
-        self.hist_tree.tag_configure("DHCP_CONFLICT", background="#F8D7DA")
+        self._apply_tree_tag_colors()
 
         hist_scroll_y = ttk.Scrollbar(
             table_frame, orient=tk.VERTICAL, command=self.hist_tree.yview
@@ -1110,9 +1510,9 @@ class DeviceMonitorApp:
             command=self._import_devices_dialog,
         ).pack(side=tk.LEFT)
 
-        # Card 4: Network Environment Profile (Home / Lab / Office)
+        # Card 4: Appearance & Network Environment Profile (Home / Lab / Office)
         env_card = ttk.LabelFrame(
-            view, text="Network Environment Profile", style="Card.TLabelframe"
+            view, text="Appearance & Network Environment", style="Card.TLabelframe"
         )
         env_card.grid(row=4, column=0, sticky="ew")
 
@@ -1122,7 +1522,7 @@ class DeviceMonitorApp:
         ).pack(anchor=tk.W, pady=(0, 8))
 
         env_row = ttk.Frame(env_card)
-        env_row.pack(anchor=tk.W)
+        env_row.pack(anchor=tk.W, pady=(0, 8))
         ttk.Label(env_row, text="Active Environment:").pack(side=tk.LEFT, padx=(0, 8))
         self.env_var = tk.StringVar(value=self._active_environment)
         env_cb = ttk.Combobox(
@@ -1141,6 +1541,20 @@ class DeviceMonitorApp:
                 text="(Startup default from DEVICE_MONITOR_ENV)",
                 style="Warning.TLabel",
             ).pack(side=tk.LEFT)
+
+        theme_row = ttk.Frame(env_card)
+        theme_row.pack(anchor=tk.W)
+        ttk.Label(theme_row, text="Theme:").pack(side=tk.LEFT, padx=(0, 8))
+        self.theme_var = tk.StringVar(value=self._theme_mode)
+        theme_cb = ttk.Combobox(
+            theme_row,
+            textvariable=self.theme_var,
+            values=list(THEME_MODES),
+            width=12,
+            state="readonly",
+        )
+        theme_cb.pack(side=tk.LEFT)
+        theme_cb.bind("<<ComboboxSelected>>", lambda _e: self._on_theme_changed())
 
     # ------------------------------------------------------------------
     # View 4: About & System Info (Traceability)
@@ -1169,6 +1583,11 @@ class DeviceMonitorApp:
             wrap=tk.NONE,
             relief=tk.FLAT,
             borderwidth=0,
+            bg=self._palette["field_bg"],
+            fg=self._palette["fg"],
+            insertbackground=self._palette["fg"],
+            selectbackground=self._palette["select_bg"],
+            selectforeground=self._palette["select_fg"],
         )
         self.system_info_text.insert("1.0", self.build_info.format_system_info())
         self.system_info_text.configure(state=tk.DISABLED)
@@ -1327,6 +1746,7 @@ class DeviceMonitorApp:
             self.db = DeviceDatabase(new_db_path)
             self.db.settings.environment = selected
             self.db.settings.nav_collapsed = self._nav_collapsed
+            self.db.settings.theme_mode = self._theme_mode
             self.db.save()
             self._active_environment = selected
             self.env_var.set(selected)
@@ -1976,6 +2396,7 @@ class DeviceMonitorApp:
                 borderwidth=0,
                 highlightthickness=0,
                 height=140,
+                bg=self._palette["bg"],
             )
             scrollbar = ttk.Scrollbar(
                 canvas_frame, orient=tk.VERTICAL, command=canvas.yview
@@ -2814,6 +3235,9 @@ class DeviceMonitorApp:
         ]
         if hasattr(self, "env_var"):
             self.db.settings.environment = normalize_environment(self.env_var.get())
+        if hasattr(self, "theme_var"):
+            mode = (self.theme_var.get() or "System").strip()
+            self.db.settings.theme_mode = mode if mode in THEME_MODES else "System"
         try:
             is_zoomed = self.root.state() == "zoomed"
             self.db.settings.window_maximized = bool(is_zoomed)

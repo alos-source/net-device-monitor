@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 import logging
 from logging.handlers import RotatingFileHandler
 import os
@@ -11,6 +11,7 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
+import tomllib
 
 from . import __version__
 
@@ -27,6 +28,51 @@ _ENV_ALIASES: dict[str, str] = {
 }
 APP_DIR = Path(__file__).resolve().parent.parent
 APP_DATA_DIR_NAME = "DeviceMonitor"
+
+
+def get_resource_dir() -> Path:
+    """Return directory containing bundled read-only resources (PyInstaller _MEIPASS or repo root)."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if getattr(sys, "frozen", False) and meipass:
+        return Path(meipass)
+    return APP_DIR
+
+
+def _read_pyproject_version(repo_root: Path = APP_DIR) -> str:
+    """Read project version from pyproject.toml when available."""
+    pyproject_path = repo_root / "pyproject.toml"
+    if not pyproject_path.is_file():
+        return __version__
+    try:
+        data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+        project_table = data.get("project")
+        if isinstance(project_table, dict):
+            version = project_table.get("version")
+            if isinstance(version, str) and version.strip():
+                return version.strip()
+    except Exception:
+        pass
+    return __version__
+
+
+def _load_generated_build_info() -> dict[str, str]:
+    """Load build-time generated metadata from device_monitor._build_info if present."""
+    try:
+        from . import _build_info as generated  # type: ignore[import-not-found]
+
+        return {
+            "version": str(getattr(generated, "VERSION", "")).strip(),
+            "build_number": str(getattr(generated, "BUILD_NUMBER", "")).strip(),
+            "git_commit": str(
+                getattr(generated, "GIT_COMMIT_DISPLAY", "")
+                or getattr(generated, "GIT_COMMIT", "")
+            ).strip(),
+            "build_timestamp_utc": str(
+                getattr(generated, "BUILD_TIMESTAMP_UTC", "")
+            ).strip(),
+        }
+    except Exception:
+        return {}
 
 
 def normalize_environment(raw: str) -> str:
@@ -61,6 +107,7 @@ class BuildInfo:
     tk_version: str = ""
     log_path: str = str(DEFAULT_LOG_PATH)
     config_path: str = ""
+    build_timestamp_utc: str = ""
 
     @property
     def status_bar_text(self) -> str:
@@ -73,10 +120,16 @@ class BuildInfo:
             f"Application:  Network Device Monitor v{self.version}",
             f"Build:        {self.build_number}",
             f"Git Commit:   {self.git_commit}",
-            f"Environment:  {self.environment}",
-            f"Python:       {self.python_version}",
-            f"OS:           {self.os_info}",
         ]
+        if self.build_timestamp_utc:
+            lines.append(f"Built (UTC):  {self.build_timestamp_utc}")
+        lines.extend(
+            [
+                f"Environment:  {self.environment}",
+                f"Python:       {self.python_version}",
+                f"OS:           {self.os_info}",
+            ]
+        )
         if self.tk_version:
             lines.append(f"Tk/Tcl:       {self.tk_version}")
         if self.config_path:
@@ -120,23 +173,35 @@ def get_build_info(
     environment: str = "",
 ) -> BuildInfo:
     """Collect version, build number, git commit hash, environment, and runtime info."""
-    commit = os.environ.get("DEVICE_MONITOR_COMMIT", "").strip()
-    if not commit:
-        commit = _run_git_command(["rev-parse", "--short", "HEAD"]) or "local"
+    generated = _load_generated_build_info()
 
-    build_number = os.environ.get("DEVICE_MONITOR_BUILD", "").strip()
+    version = generated.get("version") or _read_pyproject_version()
+
+    commit = os.environ.get("DEVICE_MONITOR_COMMIT", "").strip() or generated.get("git_commit", "")
+    if not commit:
+        raw_commit = _run_git_command(["rev-parse", "--short", "HEAD"])
+        if raw_commit:
+            is_dirty = bool(_run_git_command(["status", "--porcelain"]))
+            commit = f"{raw_commit}-dirty" if is_dirty else raw_commit
+        else:
+            commit = "dev"
+
+    build_number = os.environ.get("DEVICE_MONITOR_BUILD", "").strip() or generated.get("build_number", "")
     if not build_number:
         commit_date = _run_git_command(["log", "-1", "--format=%cd", "--date=format:%Y.%m.%d"])
         commit_count = _run_git_command(["rev-list", "--count", "HEAD"])
-        date_part = commit_date or datetime.now().strftime("%Y.%m.%d")
-        seq_part = commit_count or "1"
-        build_number = f"{date_part}.{seq_part}"
+        if commit_date and commit_count:
+            build_number = f"{commit_date}.{commit_count}"
+        else:
+            build_number = f"{datetime.now(timezone.utc).strftime('%Y.%m.%d.%H%M')}-local"
+
+    build_timestamp_utc = generated.get("build_timestamp_utc", "")
 
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
     os_info = f"{platform.system()} {platform.release()} ({platform.version()})"
 
     return BuildInfo(
-        version=__version__,
+        version=version,
         build_number=build_number,
         git_commit=commit,
         environment=detect_environment(persisted_env=environment),
@@ -145,6 +210,7 @@ def get_build_info(
         tk_version=tk_version,
         log_path=str(log_path or DEFAULT_LOG_PATH),
         config_path=str(config_path) if config_path else "",
+        build_timestamp_utc=build_timestamp_utc,
     )
 
 
