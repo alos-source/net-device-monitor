@@ -1012,20 +1012,20 @@ class DeviceMonitorApp:
             command=self._on_filter_changed,
         ).pack(side=tk.LEFT, padx=(0, 12))
 
-        ttk.Button(
-            filter_bar,
-            text="📋 Copy",
-            style="Secondary.TButton",
-            command=self._copy_selected_device_row,
-        ).pack(side=tk.RIGHT)
-
         self.columns_menubutton = ttk.Menubutton(
             filter_bar,
             text="▦ Columns",
         )
         self.columns_menu = tk.Menu(self.columns_menubutton, tearoff=0)
         self.columns_menubutton.configure(menu=self.columns_menu)
-        self.columns_menubutton.pack(side=tk.RIGHT, padx=(0, 8))
+        self.columns_menubutton.pack(side=tk.LEFT, padx=(0, 8))
+
+        ttk.Button(
+            filter_bar,
+            text="📋 Copy",
+            style="Secondary.TButton",
+            command=self._copy_selected_device_row,
+        ).pack(side=tk.LEFT)
 
         self._column_vars: dict[str, tk.BooleanVar] = {}
         hidden_set = set(self.db.settings.hidden_columns)
