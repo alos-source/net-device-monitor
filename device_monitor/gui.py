@@ -610,8 +610,6 @@ class DeviceMonitorApp:
         )
 
         # Cards and semantic labels (Elevated Fluent Surface Cards)
-        style.configure("Card.TLabelframe", padding=12)
-        style.configure("Card.TLabelframe.Label", font=self.font_body_bold)
         style.configure("CardBody.TFrame", background=pal["surface"])
         style.configure("Card.TFrame", background=pal["surface"])
         style.configure(
@@ -3010,13 +3008,6 @@ class DeviceMonitorApp:
             command=lambda: self._copy_all_visible_rows(self.tree, "devices"),
         )
         menu.tk_popup(event.x_root, event.y_root)
-
-    def _send_wol_selected_device(self) -> None:
-        if not self._selected_mac:
-            return
-        dev = self.db.devices.get(self._selected_mac)
-        if dev is not None:
-            self._send_wol_to_device(dev)
 
     def _send_wol_to_device(self, dev: Device) -> None:
         subnet_hint = self.subnet_var.get().strip()

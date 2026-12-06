@@ -1,9 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller spec for Network Device Monitor (Windows 11 standalone executable).
 
-Bundles read-only static resources (mac_vendors.json) and generated build metadata
-(device_monitor._build_info), while explicitly excluding any user databases,
-logs, or local environment files.
+Bundles read-only static resources (mac_vendors.json, assets/app_icon.ico) and
+generated build metadata (device_monitor._build_info), while explicitly excluding
+any user databases, logs, or local environment files.
 """
 
 from pathlib import Path
@@ -58,4 +58,5 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=str(PROJECT_ROOT / "assets" / "app_icon.ico"),
-    icon=str(PROJECT_ROOT / "assets" / "app_icon.ic
+    manifest=str(PROJECT_ROOT / "app.manifest"),
+)

@@ -62,7 +62,12 @@ function Test-ReparsePoint {
         return $false
     }
     $item = Get-Item -LiteralPath $LiteralPath -Force
-    return (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+    # Only block actual directory symlinks / NTFS junctions (not cloud-sync placeholders like SynologyDrive/OneDrive)
+    $linkTypeProp = $item.PSObject.Properties["LinkType"]
+    if ($null -ne $linkTypeProp -and $linkTypeProp.Value -in @("SymbolicLink", "Junction")) {
+        return $true
+    }
+    return $false
 }
 
 function Remove-DirectorySafely {

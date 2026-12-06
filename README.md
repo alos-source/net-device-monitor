@@ -1,39 +1,49 @@
 # Network Device Monitor (Windows 11)
 
-A native Windows 11 desktop GUI application managed with **`uv`** to discover, catalog, and monitor network devices by MAC address and Device Name, inspect open web-management ports, and alert you when device parameters change.
+A native Windows 11 desktop application built with Python & `uv` to discover, catalog, and monitor network devices by MAC address, track open management ports, detect active DHCP servers, and alert you when device parameters change.
 
 ## Features
 
-- **MAC-Based Device Database (`devices.json`)**:
-  - Every device is uniquely identified by its normalized MAC address (`AA:BB:CC:DD:EE:FF`) and a custom **Device Name**.
-  - Supports both **auto-discovery** (scan your subnet and save/name found devices) and **manual entry** (`+ New Device`).
-- **Network & Port Discovery**:
-  - Automatically detects your active local IPv4 `/24` subnet (editable in the toolbar).
-  - Performs a fast concurrent ping sweep + Windows ARP table lookup (`arp -a`, compatible with German & English Windows 11 locales).
-  - Scans customizable web & management TCP ports (`80, 443, 8080, 8443, 5000, 5001, 8000, 8888, 9000, 3000, 22, 3389` by default).
-- **One-Click Web-Management Access**:
-  - Displays clickable `http://` and `https://` buttons in the right-hand inspector for every open port on the selected device.
-  - **Double-click** any row in the device table to open its primary web-management URL directly in your default browser.
-- **Parameter Change Detection & Notifications**:
-  - Automatically detects and logs changes to:
-    - **IP Address** (`IP_CHANGED`)
-    - **Open TCP Ports** (`PORTS_CHANGED`)
-    - **Online / Offline Status** (`STATUS_CHANGED`)
-    - **Newly Discovered Devices** (`NEW_DEVICE`)
-  - Highlights changed devices in the table (`⚠`) until acknowledged, records a full timestamped **Parameter Change History Log**, and sends native **Windows 11 Toast Notifications**.
-  - Optional background **Auto-Scan** timer (`1 min` to `30 min`).
+- **Windows 11 Fluent Desktop UI**:
+  - Collapsible left navigation rail with active accent indicator, elevated surface cards, clickable KPI stat tiles (`Online`, `Saved`, `Offline`, `Alerts`, `DHCP Server`), and calm zebra-striped tables.
+  - **System / Light / Dark Mode** with automatic Windows 11 theme detection and native dark titlebar.
+  - Per-Monitor V2 High-DPI scaling (`app.manifest` + runtime DPI awareness).
+- **Isolated Network Environments (`Home`, `Lab`, `Office`)**:
+  - Switch live from **Settings** or by clicking the `[Home]` badge in the status bar.
+  - Each environment stores its own device database, change history, subnet, ports, filters, and scan settings under `%LocalAppData%\DeviceMonitor\` (`devices.json`, `devices_lab.json`, `devices_office.json`, `profile.json`, and rotating `device_monitor.log`).
+- **MAC-Based Device Catalog**:
+  - Uniquely identifies devices by normalized MAC address (`AA:BB:CC:DD:EE:FF`) with OUI manufacturer lookup (`mac_vendors.json`), custom **Device Name**, fixed **Location** (or **Personal / Mobile** flag), and **Notes**.
+  - Supports **CSV & JSON Import / Export**, column visibility toggling, sorting, and one-click row/cell copy.
+- **Non-Blocking Network, Port & DHCP Discovery**:
+  - Concurrent ping sweep, locale-independent Windows ARP lookup, customizable TCP port scan, and active/rogue **DHCP server detection** with progress bar and **Cancel** support.
+  - One-click launch for HTTP, HTTPS, RDP (`mstsc.exe`), and SSH, plus **Wake-on-LAN (WoL)** for offline devices.
+- **Change Detection & Native Notifications**:
+  - Tracks IP changes, open-port changes, online/offline transitions, new devices, and DHCP server changes/conflicts in a filterable **History** view with **Windows 11 Toast Notifications** and optional **Auto-Scan**.
 
 ## Running with `uv`
 
-Launch the desktop GUI:
+Launch the desktop GUI from source:
 
 ```powershell
 uv run main.py
 ```
 
-Run the test suite:
+Run the unit test suite:
 
 ```powershell
 uv run python -m unittest discover -s tests -v
 ```
 
+## Building the Standalone Windows 11 Executable
+
+Generate deterministic build metadata (`device_monitor/_build_info.py`) and package `dist\DeviceMonitor.exe`:
+
+```powershell
+.\build.ps1 -Clean
+```
+
+Preview build actions without modifying files:
+
+```powershell
+.\build.ps1 -Clean -WhatIf
+```
