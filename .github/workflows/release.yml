@@ -1,0 +1,61 @@
+name: Release Windows Executable
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python and sync environment
+        shell: pwsh
+        run: |
+          uv python install 3.12
+          uv sync
+
+      - name: Run unit tests
+        shell: pwsh
+        run: uv run python -m unittest discover -s tests -v
+
+      - name: Build standalone Windows 11 executable
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Clean
+
+      - name: Smoke-test standalone executable outside repo
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path .\dist\DeviceMonitor.exe).Path
+          $tmpOut = Join-Path $env:TEMP "dm_ci_verify.txt"
+          $p = Start-Process -FilePath $exe -ArgumentList "--print-build-info" -WorkingDirectory $env:TEMP -Wait -PassThru -RedirectStandardOutput $tmpOut
+          if ($p.ExitCode -ne 0) {
+            throw "Executable smoke test failed with exit code $($p.ExitCode)"
+          }
+          Get-Content -LiteralPath $tmpOut
+          Remove-Item -LiteralPath $tmpOut -ErrorAction SilentlyContinue
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/v*/DeviceMonitor-v*-win64.exe
+            dist/v*/DeviceMonitor-v*-win64.exe.sha256

@@ -34,9 +34,9 @@ Run the unit test suite:
 uv run python -m unittest discover -s tests -v
 ```
 
-## Building the Standalone Windows 11 Executable
+## Building & Releasing the Standalone Windows 11 Executable
 
-Generate deterministic build metadata (`device_monitor/_build_info.py`) and package `dist\DeviceMonitor.exe`:
+Generate deterministic build metadata (`device_monitor/_build_info.py`) and package `dist\DeviceMonitor.exe` plus a versioned release folder `dist\v<version>\` containing `DeviceMonitor-v<version>-win64.exe` and `DeviceMonitor-v<version>-win64.exe.sha256`:
 
 ```powershell
 .\build.ps1 -Clean
@@ -47,3 +47,7 @@ Preview build actions without modifying files:
 ```powershell
 .\build.ps1 -Clean -WhatIf
 ```
+
+### Automated GitHub Releases
+
+Pushing a version tag (e.g. `git push origin v0.3.0`) triggers [release.yml](.github/workflows/release.yml), which runs the full test suite, builds and smoke-tests `DeviceMonitor.exe` on `windows-latest`, and publishes `DeviceMonitor-v<version>-win64.exe` + `DeviceMonitor-v<version>-win64.exe.sha256` as a GitHub Release with auto-generated release notes.

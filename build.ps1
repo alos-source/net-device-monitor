@@ -151,11 +151,39 @@ if ($PSCmdlet.ShouldProcess($artifactPath, "Package standalone Windows 11 execut
         throw ("Expected build artifact was not created: {0}" -f $artifactPath)
     }
 
+    # Read VERSION from generated _build_info.py for versioned release filename
+    $version = "0.0.0"
+    if (Test-Path -LiteralPath $buildInfoOutput) {
+        $match = Select-String -LiteralPath $buildInfoOutput -Pattern "^VERSION\s*=\s*'([^']+)'" | Select-Object -First 1
+        if ($null -ne $match -and $match.Matches.Count -gt 0) {
+            $version = $match.Matches[0].Groups[1].Value
+        }
+    }
+
+    $releaseDir = Join-Path -Path $distDir -ChildPath ("v{0}" -f $version)
+    if (-not (Test-Path -LiteralPath $releaseDir)) {
+        New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
+    }
+
+    $releaseFileName = ("DeviceMonitor-v{0}-win64.exe" -f $version)
+    $releaseArtifactPath = Join-Path -Path $releaseDir -ChildPath $releaseFileName
+    Copy-Item -LiteralPath $artifactPath -Destination $releaseArtifactPath -Force
+
+    $hashObj = Get-FileHash -LiteralPath $releaseArtifactPath -Algorithm SHA256
+    $checksumFileName = ("{0}.sha256" -f $releaseFileName)
+    $checksumPath = Join-Path -Path $releaseDir -ChildPath $checksumFileName
+    $checksumLine = ("{0}  {1}" -f $hashObj.Hash.ToLowerInvariant(), $releaseFileName)
+    Set-Content -LiteralPath $checksumPath -Value $checksumLine -Encoding ASCII
+
     $artifactItem = Get-Item -LiteralPath $artifactPath
     [PSCustomObject]@{
-        ArtifactPath  = $artifactItem.FullName
-        SizeMB        = [Math]::Round($artifactItem.Length / 1MB, 2)
-        BuildInfoFile = $buildInfoOutput
-        Skipped       = $false
+        Version             = $version
+        ArtifactPath        = $artifactItem.FullName
+        ReleaseArtifactPath = $releaseArtifactPath
+        ChecksumFile        = $checksumPath
+        Sha256              = $hashObj.Hash.ToLowerInvariant()
+        SizeMB              = [Math]::Round($artifactItem.Length / 1MB, 2)
+        BuildInfoFile       = $buildInfoOutput
+        Skipped             = $false
     }
 }
