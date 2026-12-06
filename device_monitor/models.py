@@ -89,6 +89,8 @@ class Device:
     has_unacknowledged_change: bool = False
     last_change_summary: str = ""
     notes: str = ""
+    location: str = ""
+    is_mobile: bool = False
 
     @property
     def display_name(self) -> str:
@@ -136,6 +138,8 @@ class Device:
             has_unacknowledged_change=bool(data.get("has_unacknowledged_change", False)),
             last_change_summary=str(data.get("last_change_summary", "")),
             notes=str(data.get("notes", "")),
+            location=str(data.get("location", "")),
+            is_mobile=bool(data.get("is_mobile", False)),
         )
 
 

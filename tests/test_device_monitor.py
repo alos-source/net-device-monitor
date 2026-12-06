@@ -702,6 +702,65 @@ Ethernet adapter Ethernet 2:
             self.assertEqual(app2.theme_var.get(), "Dark")
             root2.destroy()
 
+    def test_device_location_and_mobile_flag(self) -> None:
+        import tkinter as tk
+        from device_monitor.gui import DeviceMonitorApp
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            db = DeviceDatabase(tmp_path / "loc_test.json")
+
+            # Save fixed device with location and mobile device with flag
+            db.upsert_manual_device(
+                mac="00:11:32:AA:BB:CC",
+                name="Synology NAS",
+                ip="192.168.178.50",
+                location="Server Rack",
+                is_mobile=False,
+            )
+            db.upsert_manual_device(
+                mac="AA:BB:CC:DD:EE:11",
+                name="Alex Phone",
+                ip="192.168.178.88",
+                location="",
+                is_mobile=True,
+            )
+
+            # Verify CSV & JSON export/import round-trip preserves location & is_mobile
+            csv_file = tmp_path / "export_loc.csv"
+            json_file = tmp_path / "export_loc.json"
+            db.export_basic_devices(csv_file)
+            db.export_basic_devices(json_file)
+
+            db_csv = DeviceDatabase(tmp_path / "from_csv.json")
+            db_csv.import_basic_devices(csv_file)
+            self.assertEqual(db_csv.devices["00:11:32:AA:BB:CC"].location, "Server Rack")
+            self.assertFalse(db_csv.devices["00:11:32:AA:BB:CC"].is_mobile)
+            self.assertTrue(db_csv.devices["AA:BB:CC:DD:EE:11"].is_mobile)
+
+            # Verify GUI display, form population, and search filtering
+            root = tk.Tk()
+            root.withdraw()
+            app = DeviceMonitorApp(root, db)
+
+            nas_vals = app.tree.item("00:11:32:AA:BB:CC", "values")
+            phone_vals = app.tree.item("AA:BB:CC:DD:EE:11", "values")
+            self.assertEqual(nas_vals[3], "Server Rack")
+            self.assertEqual(phone_vals[3], "Mobile")
+
+            app.search_var.set("mobile")
+            self.assertEqual(list(app.tree.get_children()), ["AA:BB:CC:DD:EE:11"])
+
+            app.search_var.set("rack")
+            self.assertEqual(list(app.tree.get_children()), ["00:11:32:AA:BB:CC"])
+
+            # Verify Personal / Mobile checkbox disables the Location entry
+            app._populate_form(db.devices["AA:BB:CC:DD:EE:11"])
+            self.assertEqual(str(app.location_entry.cget("state")), "disabled")
+            app._populate_form(db.devices["00:11:32:AA:BB:CC"])
+            self.assertEqual(str(app.location_entry.cget("state")), "normal")
+            root.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

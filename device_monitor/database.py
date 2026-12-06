@@ -173,12 +173,15 @@ class DeviceDatabase:
         ip: str = "",
         notes: str = "",
         saved: bool = True,
+        location: str = "",
+        is_mobile: bool = False,
     ) -> Device:
         """Create or update a device entry manually (by MAC and Device-Name)."""
         norm_mac = normalize_mac(mac)
         name = name.strip()
         ip = ip.strip()
         notes = notes.strip()
+        location = location.strip()
         with self._lock:
             ts = now_iso()
             existing = self.devices.get(norm_mac)
@@ -189,6 +192,8 @@ class DeviceDatabase:
                     saved=saved,
                     ip=ip,
                     notes=notes,
+                    location=location,
+                    is_mobile=bool(is_mobile),
                     first_seen=ts,
                     last_changed=ts,
                 )
@@ -207,6 +212,8 @@ class DeviceDatabase:
                 existing.name = name
                 existing.saved = saved
                 existing.notes = notes
+                existing.location = location
+                existing.is_mobile = bool(is_mobile)
                 if ip and ip != existing.ip:
                     existing.ip = ip
                     self._record_event(
@@ -292,6 +299,8 @@ class DeviceDatabase:
                     "mac": d.mac,
                     "name": d.name,
                     "ip": d.ip,
+                    "location": d.location,
+                    "is_mobile": d.is_mobile,
                     "notes": d.notes,
                     "saved": d.saved,
                 }
@@ -301,7 +310,16 @@ class DeviceDatabase:
         if target.suffix.lower() == ".csv":
             with target.open("w", encoding="utf-8-sig", newline="") as f:
                 writer = csv.DictWriter(
-                    f, fieldnames=["mac", "name", "ip", "notes", "saved"]
+                    f,
+                    fieldnames=[
+                        "mac",
+                        "name",
+                        "ip",
+                        "location",
+                        "is_mobile",
+                        "notes",
+                        "saved",
+                    ],
                 )
                 writer.writeheader()
                 writer.writerows(records)
@@ -386,6 +404,12 @@ class DeviceDatabase:
                     or ""
                 ).strip()
                 ip = str(item.get("ip") or item.get("ip_address") or "").strip()
+                location = str(item.get("location") or "").strip()
+                raw_mobile = item.get("is_mobile", item.get("mobile", False))
+                if isinstance(raw_mobile, str):
+                    is_mobile = raw_mobile.strip().lower() in {"true", "1", "yes", "ja"}
+                else:
+                    is_mobile = bool(raw_mobile)
                 notes = str(item.get("notes") or item.get("note") or "").strip()
                 raw_saved = item.get("saved", True)
                 if isinstance(raw_saved, str):
@@ -400,6 +424,8 @@ class DeviceDatabase:
                         name=name,
                         saved=saved,
                         ip=ip,
+                        location=location,
+                        is_mobile=is_mobile,
                         notes=notes,
                         first_seen=ts,
                         last_changed=ts,
@@ -410,6 +436,10 @@ class DeviceDatabase:
                         existing.name = name
                     if ip:
                         existing.ip = ip
+                    if location:
+                        existing.location = location
+                    if "is_mobile" in item or "mobile" in item:
+                        existing.is_mobile = is_mobile
                     if notes:
                         existing.notes = notes
                     existing.saved = saved

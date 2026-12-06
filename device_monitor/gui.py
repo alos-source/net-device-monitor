@@ -200,6 +200,7 @@ DEVICE_TABLE_COLUMNS: list[tuple[str, str, int]] = [
     ("status", "Status", 135),
     ("saved", "DB", 75),
     ("name", "Device Name", 145),
+    ("location", "Location", 125),
     ("mac", "MAC Address", 130),
     ("vendor", "Manufacturer", 140),
     ("ip", "IP Address", 108),
@@ -1299,26 +1300,46 @@ class DeviceMonitorApp:
         )
         self.edit_dhcp_label.grid(row=8, column=1, columnspan=2, sticky=tk.W, pady=(0, 6))
 
+        # Location (fixed placement, e.g. Living Room, Server Rack)
+        ttk.Label(editor_card, text="Location:", style="Card.TLabel").grid(
+            row=9, column=0, sticky=tk.W, pady=(0, 6), padx=(0, 8)
+        )
+        self.edit_location_var = tk.StringVar()
+        self.location_entry = ttk.Entry(editor_card, textvariable=self.edit_location_var)
+        self.location_entry.grid(
+            row=9, column=1, columnspan=2, sticky="ew", pady=(0, 6)
+        )
+
         # Notes
         ttk.Label(editor_card, text="Notes:", style="Card.TLabel").grid(
-            row=9, column=0, sticky=tk.W, pady=(0, 8), padx=(0, 8)
+            row=10, column=0, sticky=tk.W, pady=(0, 8), padx=(0, 8)
         )
         self.edit_notes_var = tk.StringVar()
         ttk.Entry(editor_card, textvariable=self.edit_notes_var).grid(
-            row=9, column=1, columnspan=2, sticky="ew", pady=(0, 8)
+            row=10, column=1, columnspan=2, sticky="ew", pady=(0, 8)
         )
 
+        flags_row = ttk.Frame(editor_card, style="CardBody.TFrame")
+        flags_row.grid(row=11, column=0, columnspan=3, sticky="ew", pady=(0, 12))
         self.edit_saved_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(
-            editor_card,
-            text="Monitor in Device Database",
+            flags_row,
+            text="Monitor in DB",
             variable=self.edit_saved_var,
             style="Card.TCheckbutton",
-        ).grid(row=10, column=0, columnspan=3, sticky=tk.W, pady=(0, 12))
+        ).pack(side=tk.LEFT, padx=(0, 14))
+        self.edit_mobile_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            flags_row,
+            text="Personal / Mobile",
+            variable=self.edit_mobile_var,
+            style="Card.TCheckbutton",
+            command=self._sync_location_entry_state,
+        ).pack(side=tk.LEFT)
 
         # Secondary actions (primary action on this view is Scan Network)
         btn_row1 = ttk.Frame(editor_card, style="CardBody.TFrame")
-        btn_row1.grid(row=11, column=0, columnspan=3, sticky="ew", pady=(0, 6))
+        btn_row1.grid(row=12, column=0, columnspan=3, sticky="ew", pady=(0, 6))
         btn_row1.columnconfigure(0, weight=1)
         btn_row1.columnconfigure(1, weight=1)
 
@@ -1338,7 +1359,7 @@ class DeviceMonitorApp:
         self.rescan_btn.grid(row=0, column=1, sticky="ew", padx=(4, 0))
 
         btn_row2 = ttk.Frame(editor_card, style="CardBody.TFrame")
-        btn_row2.grid(row=12, column=0, columnspan=3, sticky="ew", pady=(0, 6))
+        btn_row2.grid(row=13, column=0, columnspan=3, sticky="ew", pady=(0, 6))
         btn_row2.columnconfigure(0, weight=1)
         btn_row2.columnconfigure(1, weight=1)
 
@@ -2103,8 +2124,11 @@ class DeviceMonitorApp:
             self.edit_hostname_var.set("—")
             self.edit_dhcp_var.set("No")
             self.edit_dhcp_label.configure(style="TLabel")
+            self.edit_location_var.set("")
             self.edit_notes_var.set("")
             self.edit_saved_var.set(True)
+            self.edit_mobile_var.set(False)
+            self._sync_location_entry_state()
             self._render_web_buttons(None)
 
         self._schedule_auto_scan_if_enabled()
@@ -2205,6 +2229,8 @@ class DeviceMonitorApp:
             return (ip_val, dev.mac)
         if col == "name":
             return (dev.display_name.lower(), dev.mac)
+        if col == "location":
+            return (self._format_location(dev).lower(), dev.display_name.lower(), dev.mac)
         if col == "mac":
             return (dev.mac,)
         if col == "vendor":
@@ -2264,9 +2290,11 @@ class DeviceMonitorApp:
             if query:
                 ports_str = ",".join(map(str, dev.open_ports))
                 dhcp_token = "dhcp" if dev.is_dhcp_server else ""
+                mobile_token = "mobile personal" if dev.is_mobile else ""
                 haystack = (
-                    f"{dev.name} {dev.hostname} {dev.mac} {dev.manufacturer} "
-                    f"{dev.ip} {ports_str} {dev.notes} {dhcp_token}"
+                    f"{dev.name} {dev.hostname} {dev.location} {mobile_token} "
+                    f"{dev.mac} {dev.manufacturer} {dev.ip} {ports_str} "
+                    f"{dev.notes} {dhcp_token}"
                 ).lower()
                 if query not in haystack:
                     continue
@@ -2278,6 +2306,7 @@ class DeviceMonitorApp:
         for idx, dev in enumerate(filtered):
             status_str = self._format_status(dev)
             saved_str = "Saved" if dev.saved else "Discovered"
+            location_str = self._format_location(dev)
             ports_str = (
                 ", ".join(map(str, dev.open_ports)) if dev.open_ports else "—"
             )
@@ -2296,6 +2325,7 @@ class DeviceMonitorApp:
                     status_str,
                     saved_str,
                     dev.display_name,
+                    location_str,
                     dev.mac,
                     dev.manufacturer,
                     dev.ip or "—",
@@ -2308,6 +2338,15 @@ class DeviceMonitorApp:
 
         if self._selected_mac and self.tree.exists(self._selected_mac):
             self.tree.selection_set(self._selected_mac)
+
+    @staticmethod
+    def _format_location(dev: Device) -> str:
+        loc = dev.location.strip()
+        if dev.is_mobile and loc:
+            return f"Mobile ({loc})"
+        if dev.is_mobile:
+            return "Mobile"
+        return loc or "—"
 
     @staticmethod
     def _format_status(dev: Device) -> str:
@@ -2637,8 +2676,19 @@ class DeviceMonitorApp:
         else:
             self.edit_dhcp_var.set("No")
             self.edit_dhcp_label.configure(style="Card.TLabel")
+        self.edit_location_var.set(dev.location)
         self.edit_notes_var.set(dev.notes)
         self.edit_saved_var.set(True if dev.saved else True)
+        self.edit_mobile_var.set(bool(dev.is_mobile))
+        self._sync_location_entry_state()
+
+    def _sync_location_entry_state(self) -> None:
+        if not hasattr(self, "location_entry"):
+            return
+        if self.edit_mobile_var.get():
+            self.location_entry.configure(state=tk.DISABLED)
+        else:
+            self.location_entry.configure(state=tk.NORMAL)
 
     def _render_web_buttons(self, dev: Device | None) -> None:
         for child in self.web_buttons_container.winfo_children():
@@ -3017,8 +3067,11 @@ class DeviceMonitorApp:
         self.edit_hostname_var.set("—")
         self.edit_dhcp_var.set("No")
         self.edit_dhcp_label.configure(style="Card.TLabel")
+        self.edit_location_var.set("")
         self.edit_notes_var.set("")
         self.edit_saved_var.set(True)
+        self.edit_mobile_var.set(False)
+        self._sync_location_entry_state()
         self._render_web_buttons(None)
         self.name_entry.focus_set()
 
@@ -3027,6 +3080,8 @@ class DeviceMonitorApp:
         raw_mac = self.edit_mac_var.get().strip()
         name = self.edit_name_var.get().strip()
         ip = self.edit_ip_var.get().strip()
+        is_mobile = self.edit_mobile_var.get()
+        location = "" if is_mobile else self.edit_location_var.get().strip()
         notes = self.edit_notes_var.get().strip()
         saved = self.edit_saved_var.get()
 
@@ -3064,6 +3119,8 @@ class DeviceMonitorApp:
             ip=ip,
             notes=notes,
             saved=saved,
+            location=location,
+            is_mobile=is_mobile,
         )
         self._selected_mac = dev.mac
         self._refresh_device_table()
