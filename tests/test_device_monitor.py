@@ -761,6 +761,59 @@ Ethernet adapter Ethernet 2:
             self.assertEqual(str(app.location_entry.cget("state")), "normal")
             root.destroy()
 
+    def test_multi_nic_adapter_parsing_and_subnet_matching(self) -> None:
+        from device_monitor.scanner import (
+            parse_ipconfig_ipv4_adapters,
+            resolve_local_ip_for_network,
+        )
+
+        sample_ipconfig = """
+Ethernet-Adapter vEthernet (WSL):
+   Physische Adresse . . . . . . . . : 00-15-5D-11-22-33
+   IPv4-Adresse  . . . . . . . . . . : 172.24.0.1(Bevorzugt)
+   Subnetzmaske  . . . . . . . . . . : 255.255.240.0
+
+Drahtlos-LAN-Adapter WLAN:
+   Physische Adresse . . . . . . . . : DC-46-28-31-83-6E
+   IPv4-Adresse  . . . . . . . . . . : 192.168.178.25(Bevorzugt)
+   Subnetzmaske  . . . . . . . . . . : 255.255.255.0
+
+Ethernet adapter USB Lab NIC:
+   Physical Address. . . . . . . . . : AA-BB-CC-11-22-33
+   IPv4 Address. . . . . . . . . . . : 10.0.10.5(Preferred)
+   Subnet Mask . . . . . . . . . . . : 255.255.255.0
+"""
+        adapters = parse_ipconfig_ipv4_adapters(sample_ipconfig)
+        self.assertEqual(len(adapters), 3)
+        # Physical adapters must sort ahead of virtual WSL adapter
+        self.assertEqual(adapters[0]["is_virtual"], "0")
+        self.assertEqual(adapters[1]["is_virtual"], "0")
+        self.assertEqual(adapters[2]["is_virtual"], "1")
+        self.assertEqual(adapters[2]["subnet"], "172.24.0.0/20")
+
+        # Subnet matching selects the exact NIC IP for each network
+        self.assertEqual(
+            resolve_local_ip_for_network(
+                ipaddress.IPv4Network("10.0.10.0/24"), adapters=adapters
+            ),
+            "10.0.10.5",
+        )
+        self.assertEqual(
+            resolve_local_ip_for_network(
+                ipaddress.IPv4Network("192.168.178.0/24"), adapters=adapters
+            ),
+            "192.168.178.25",
+        )
+        # Remote routed subnet falls back cleanly to fallback_ip
+        self.assertEqual(
+            resolve_local_ip_for_network(
+                ipaddress.IPv4Network("10.99.0.0/24"),
+                adapters=adapters,
+                fallback_ip="192.168.178.25",
+            ),
+            "192.168.178.25",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

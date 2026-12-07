@@ -27,7 +27,145 @@ DHCP_SERVER_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Matches IPv4 address & subnet mask in German/English `ipconfig /all` output
+IPV4_LINE_RE = re.compile(
+    r"(?:IPv4[-\s](?:Adresse|Address)|IP[-\s]Address)[\s.]*:\s*(\d{1,3}(?:\.\d{1,3}){3})",
+    re.IGNORECASE,
+)
+SUBNET_MASK_LINE_RE = re.compile(
+    r"(?:Subnetzmaske|Subnet\s+Mask)[\s.]*:\s*(\d{1,3}(?:\.\d{1,3}){3})",
+    re.IGNORECASE,
+)
+MAC_HYPHEN_RE = re.compile(r"\b([0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5})\b")
+VIRTUAL_ADAPTER_TOKENS = (
+    "vethernet",
+    "hyper-v",
+    "wsl",
+    "docker",
+    "virtualbox",
+    "vmware",
+    "loopback",
+    "npcap",
+    "tailscale",
+    "zerotier",
+    "wireguard",
+    "openvpn",
+    "tap-windows",
+    "bluetooth",
+)
+
 DHCP_MAGIC_COOKIE = b"\x63\x82\x53\x63"
+
+
+def parse_ipconfig_ipv4_adapters(output: str) -> list[dict[str, str]]:
+    """
+    Parse Windows `ipconfig /all` output (German/English) into active IPv4 adapters.
+    Returns dicts with keys: adapter, ip, netmask, subnet, mac, is_virtual ('1'/'0').
+    Physical LAN adapters are sorted ahead of virtual/VPN adapters.
+    """
+    adapters: list[dict[str, str]] = []
+    current_name = ""
+    current_mac = ""
+    current_ip = ""
+    current_mask = ""
+
+    def _flush() -> None:
+        nonlocal current_ip, current_mask
+        if not current_ip:
+            return
+        try:
+            ip_obj = ipaddress.IPv4Address(current_ip)
+        except ipaddress.AddressValueError:
+            current_ip = ""
+            current_mask = ""
+            return
+        if ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_unspecified:
+            current_ip = ""
+            current_mask = ""
+            return
+        mask = current_mask or "255.255.255.0"
+        try:
+            net = ipaddress.IPv4Network(f"{current_ip}/{mask}", strict=False)
+        except ValueError:
+            net = ipaddress.IPv4Network(f"{current_ip}/24", strict=False)
+        lower_name = current_name.lower()
+        is_virt = any(tok in lower_name for tok in VIRTUAL_ADAPTER_TOKENS)
+        adapters.append(
+            {
+                "adapter": current_name.strip().rstrip(":"),
+                "ip": current_ip,
+                "netmask": mask,
+                "subnet": str(net),
+                "mac": current_mac,
+                "is_virtual": "1" if is_virt else "0",
+            }
+        )
+        current_ip = ""
+        current_mask = ""
+
+    for raw_line in output.splitlines():
+        if raw_line and not raw_line[0].isspace() and raw_line.rstrip().endswith(":"):
+            _flush()
+            current_name = raw_line.strip().rstrip(":")
+            current_mac = ""
+            continue
+        mac_m = MAC_HYPHEN_RE.search(raw_line)
+        if mac_m and not current_mac and is_valid_mac(mac_m.group(1)):
+            current_mac = normalize_mac(mac_m.group(1))
+        ip_m = IPV4_LINE_RE.search(raw_line)
+        if ip_m:
+            if current_ip:
+                _flush()
+            current_ip = ip_m.group(1)
+            continue
+        mask_m = SUBNET_MASK_LINE_RE.search(raw_line)
+        if mask_m and current_ip:
+            current_mask = mask_m.group(1)
+            _flush()
+
+    _flush()
+    adapters.sort(key=lambda a: (a["is_virtual"] == "1", a["subnet"], a["ip"]))
+    return adapters
+
+
+def list_local_ipv4_adapters() -> list[dict[str, str]]:
+    """Query `ipconfig /all` and return all active local IPv4 adapters."""
+    try:
+        proc = subprocess.run(
+            ["ipconfig", "/all"],
+            capture_output=True,
+            text=True,
+            encoding="oem",
+            errors="replace",
+            timeout=5,
+            creationflags=CREATE_NO_WINDOW,
+        )
+        return parse_ipconfig_ipv4_adapters(proc.stdout)
+    except Exception:
+        return []
+
+
+def resolve_local_ip_for_network(
+    target_network: ipaddress.IPv4Network | None,
+    adapters: list[dict[str, str]] | None = None,
+    fallback_ip: str = "",
+) -> str:
+    """
+    Find the local adapter IPv4 address belonging to `target_network` so broadcasts
+    (WoL, DHCPINFORM) and local host checks bind to the matching network card.
+    """
+    if target_network is not None:
+        source_adapters = adapters if adapters is not None else list_local_ipv4_adapters()
+        for adapter in source_adapters:
+            try:
+                if ipaddress.IPv4Address(adapter["ip"]) in target_network:
+                    return adapter["ip"]
+            except (KeyError, ipaddress.AddressValueError):
+                continue
+    if fallback_ip:
+        return fallback_ip
+    primary_ip, _ = detect_local_ip_and_subnet()
+    return primary_ip
 
 
 def detect_local_ip_and_subnet() -> tuple[str, str]:
@@ -468,7 +606,11 @@ def scan_network(
     if progress_callback:
         progress_callback("Reading Windows ARP table & detecting DHCP servers...", 0.52)
 
-    dhcp_servers = detect_dhcp_servers(local_ip=local_ip, target_network=network)
+    adapters = list_local_ipv4_adapters()
+    scan_local_ip = resolve_local_ip_for_network(
+        network, adapters=adapters, fallback_ip=local_ip
+    )
+    dhcp_servers = detect_dhcp_servers(local_ip=scan_local_ip, target_network=network)
     ip_to_mac = read_arp_table(target_network=network, raise_on_error=True)
 
     # Also include known_ips from outside the subnet if present in ARP
@@ -478,12 +620,15 @@ def scan_network(
             if kip in full_arp and kip not in ip_to_mac:
                 ip_to_mac[kip] = full_arp[kip]
 
-    # Include the local Windows PC itself if it lies in the target network
+    # Include the local Windows PC interface that belongs to the target network
     try:
-        if ipaddress.IPv4Address(local_ip) in network and local_ip not in ip_to_mac:
-            local_mac = get_local_host_mac(local_ip)
+        if ipaddress.IPv4Address(scan_local_ip) in network and scan_local_ip not in ip_to_mac:
+            local_mac = next(
+                (a["mac"] for a in adapters if a["ip"] == scan_local_ip and a.get("mac")),
+                None,
+            ) or get_local_host_mac(scan_local_ip)
             if local_mac:
-                ip_to_mac[local_ip] = local_mac
+                ip_to_mac[scan_local_ip] = local_mac
     except Exception:
         pass
 
@@ -574,24 +719,29 @@ def send_wol_magic_packet(
     packet = build_wol_magic_packet(mac)
     local_ip, auto_subnet = detect_local_ip_and_subnet()
 
+    target_net: ipaddress.IPv4Network | None = None
     broadcast_targets: list[str] = ["255.255.255.255"]
-    for net_str in (subnet_hint.strip(), auto_subnet, f"{ip_hint.strip()}/24" if ip_hint.strip() else ""):
+    for net_str in (subnet_hint.strip(), f"{ip_hint.strip()}/24" if ip_hint.strip() else "", auto_subnet):
         if not net_str:
             continue
         try:
             net = ipaddress.IPv4Network(net_str, strict=False)
+            if target_net is None:
+                target_net = net
             bcast = str(net.broadcast_address)
             if bcast not in broadcast_targets:
                 broadcast_targets.insert(0, bcast)
         except ValueError:
             pass
 
+    bind_ip = resolve_local_ip_for_network(target_net, fallback_ip=local_ip)
+
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        # Bind to the active local LAN IP if possible so Windows sends the broadcast out the right adapter
-        if local_ip and not local_ip.startswith("127."):
+        # Bind to the local adapter IP matching the target subnet so Windows sends WoL out the right NIC
+        if bind_ip and not bind_ip.startswith("127."):
             try:
-                sock.bind((local_ip, 0))
+                sock.bind((bind_ip, 0))
             except OSError:
                 pass
         for target_ip in broadcast_targets:

@@ -171,6 +171,7 @@ from .scanner import (
     _ping_host,
     detect_dhcp_servers,
     detect_local_ip_and_subnet,
+    list_local_ipv4_adapters,
     scan_device_ports,
     scan_network,
     send_wol_magic_packet,
@@ -1029,14 +1030,16 @@ class DeviceMonitorApp:
         ttk.Label(actions, text="Subnet:").pack(side=tk.LEFT, padx=(0, 6))
         self.subnet_var = tk.StringVar(value=self.default_subnet)
         self.subnet_var.trace_add("write", lambda *_: self._clear_subnet_error())
-        self.subnet_entry = ttk.Entry(
+        self.subnet_entry = ttk.Combobox(
             actions,
             textvariable=self.subnet_var,
-            width=18,
-            style="Mono.TEntry",
+            values=[self.default_subnet] if self.default_subnet else [],
+            width=19,
+            font=self.font_mono,
         )
         self.subnet_entry.pack(side=tk.LEFT, padx=(0, 12))
         self.subnet_entry.bind("<Return>", lambda _e: self.start_network_scan())
+        self.subnet_entry.bind("<<ComboboxSelected>>", lambda _e: self._clear_subnet_error())
 
         ttk.Button(
             actions,
@@ -2146,14 +2149,35 @@ class DeviceMonitorApp:
     def _detect_local_network_async(self) -> None:
         def worker() -> None:
             local_ip, auto_subnet = detect_local_ip_and_subnet()
-            self._run_on_ui(self._on_local_network_detected, local_ip, auto_subnet)
+            adapters = list_local_ipv4_adapters()
+            subnets: list[str] = []
+            for adapter in adapters:
+                s = adapter.get("subnet", "").strip()
+                if s and s not in subnets:
+                    subnets.append(s)
+            if auto_subnet and auto_subnet not in subnets:
+                subnets.insert(0, auto_subnet)
+            self._run_on_ui(
+                self._on_local_network_detected, local_ip, auto_subnet, subnets
+            )
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _on_local_network_detected(self, local_ip: str, auto_subnet: str) -> None:
+    def _on_local_network_detected(
+        self,
+        local_ip: str,
+        auto_subnet: str,
+        detected_subnets: list[str] | None = None,
+    ) -> None:
         self.local_ip = local_ip
         if not self.default_subnet:
             self.default_subnet = auto_subnet
+        if detected_subnets:
+            current = self.subnet_var.get().strip()
+            options = list(detected_subnets)
+            if current and current not in options:
+                options.insert(0, current)
+            self.subnet_entry.configure(values=options)
         if not self.subnet_var.get().strip() and auto_subnet:
             self.subnet_var.set(auto_subnet)
         if not self._is_scanning and not self._is_rescanning:
