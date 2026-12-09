@@ -2,6 +2,8 @@
 
 A native Windows 11 desktop application built with Python & `uv` to discover, catalog, and monitor network devices by MAC address, track open management ports, detect active DHCP servers, and alert you when device parameters change.
 
+![GUI](./media/GUI.png)
+
 ## Features
 
 - **Windows 11 Fluent Desktop UI**:
