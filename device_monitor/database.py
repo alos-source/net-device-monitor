@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import ipaddress
 import json
 import logging
 from pathlib import Path
@@ -11,7 +12,13 @@ import shutil
 import threading
 from typing import Any, Iterable
 
-from .build_info import APP_DIR, get_app_data_dir, normalize_environment
+from .build_info import (
+    APP_DIR,
+    ENVIRONMENTS,
+    get_app_data_dir,
+    is_temporary_environment,
+    normalize_environment,
+)
 from .models import AppSettings, ChangeEvent, Device, is_valid_mac, normalize_mac, now_iso
 
 LEGACY_DB_PATH = APP_DIR / "devices.json"
@@ -63,13 +70,56 @@ def save_active_environment(environment: str, base_dir: Path | None = None) -> N
         _logger.warning("Failed to save active environment to %s: %s", profile_path, exc)
 
 
-class DeviceDatabase:
-    """Thread-safe JSON-backed database of network devices, settings, and change history."""
+def find_environment_for_subnet(
+    target_subnet: str,
+    base_dir: Path | None = None,
+    exclude_env: str = "",
+) -> str | None:
+    """Return the regular environment name whose saved subnet matches `target_subnet`, if any."""
+    raw = (target_subnet or "").strip()
+    if not raw:
+        return None
+    try:
+        target_net = ipaddress.IPv4Network(raw, strict=False)
+    except ValueError:
+        return None
 
-    def __init__(self, db_path: Path | str = DEFAULT_DB_PATH) -> None:
+    excluded = normalize_environment(exclude_env) if exclude_env else ""
+    for env in ENVIRONMENTS:
+        if is_temporary_environment(env) or env == excluded:
+            continue
+        db_path = get_db_path_for_environment(env, base_dir=base_dir)
+        if not db_path.is_file():
+            continue
+        try:
+            data = json.loads(db_path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                continue
+            settings = data.get("settings", {})
+            saved_sub = str(settings.get("subnet", "")).strip() if isinstance(settings, dict) else ""
+            if saved_sub and ipaddress.IPv4Network(saved_sub, strict=False) == target_net:
+                return env
+        except Exception:
+            continue
+    return None
+
+
+class DeviceDatabase:
+    """Thread-safe JSON-backed database of network devices, settings, and change history.
+
+    When ``temporary=True``, the database operates purely in memory: it always starts
+    empty and never reads from or writes to disk.
+    """
+
+    def __init__(
+        self, db_path: Path | str = DEFAULT_DB_PATH, temporary: bool = False
+    ) -> None:
         self.db_path = Path(db_path)
+        self.temporary = bool(temporary)
         self._lock = threading.RLock()
         self.settings: AppSettings = AppSettings()
+        if self.temporary:
+            self.settings.environment = "Temporary"
         self.devices: dict[str, Device] = {}
         self.history: list[ChangeEvent] = []
         self.load()
@@ -96,6 +146,10 @@ class DeviceDatabase:
     def load(self) -> None:
         """Load database from disk if it exists, falling back cleanly to defaults on corruption."""
         with self._lock:
+            if self.temporary:
+                self.devices = {}
+                self.history = []
+                return
             self._migrate_legacy_db_if_needed()
             if not self.db_path.exists():
                 self.save()
@@ -148,8 +202,10 @@ class DeviceDatabase:
                 self.history = []
 
     def save(self) -> None:
-        """Persist current database state atomically to disk."""
+        """Persist current database state atomically to disk (no-op in Temporary mode)."""
         with self._lock:
+            if self.temporary:
+                return
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
             payload = {
                 "settings": self.settings.to_dict(),
@@ -270,6 +326,24 @@ class DeviceDatabase:
             for dev in self.devices.values():
                 dev.has_unacknowledged_change = False
             self.save()
+
+    def clear_devices(self) -> int:
+        """Remove all device entries from the current environment and return the count removed."""
+        with self._lock:
+            count = len(self.devices)
+            if count == 0:
+                return 0
+            self.devices.clear()
+            self._record_event(
+                mac="—",
+                device_name="Environment Cleanup",
+                change_type="DEVICE_REMOVED",
+                old_value=f"{count} device(s)",
+                new_value="0 devices",
+                description=f"Cleared all {count} device(s) from environment '{self.settings.environment}'",
+            )
+            self.save()
+            return count
 
     def clear_history(self) -> None:
         """Clear the parameter change log."""

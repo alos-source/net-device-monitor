@@ -16,7 +16,8 @@ import tomllib
 from . import __version__
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-ENVIRONMENTS: tuple[str, ...] = ("Home", "Lab", "Office")
+TEMPORARY_ENVIRONMENT = "Temporary"
+ENVIRONMENTS: tuple[str, ...] = ("Home", "Lab", "Office", TEMPORARY_ENVIRONMENT)
 VALID_ENVIRONMENTS = set(ENVIRONMENTS)
 _ENV_ALIASES: dict[str, str] = {
     "home": "Home",
@@ -25,7 +26,14 @@ _ENV_ALIASES: dict[str, str] = {
     "lab": "Lab",
     "test": "Lab",
     "office": "Office",
+    "temporary": TEMPORARY_ENVIRONMENT,
+    "temp": TEMPORARY_ENVIRONMENT,
 }
+
+
+def is_temporary_environment(raw: str) -> bool:
+    """Return True if the environment name resolves to the ephemeral Temporary mode."""
+    return _ENV_ALIASES.get((raw or "").strip().lower(), "Home") == TEMPORARY_ENVIRONMENT
 APP_DIR = Path(__file__).resolve().parent.parent
 APP_DATA_DIR_NAME = "DeviceMonitor"
 

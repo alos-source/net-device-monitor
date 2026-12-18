@@ -150,10 +150,12 @@ from .build_info import (
     get_app_data_dir,
     get_build_info,
     get_resource_dir,
+    is_temporary_environment,
     normalize_environment,
 )
 from .database import (
     DeviceDatabase,
+    find_environment_for_subnet,
     get_db_path_for_environment,
     load_active_environment,
     save_active_environment,
@@ -261,14 +263,20 @@ class DeviceMonitorApp:
         if db is None:
             self._env_base_dir: Path = get_app_data_dir()
             active_env = detect_environment(load_active_environment(self._env_base_dir))
+            is_temp = is_temporary_environment(active_env)
             self.db = DeviceDatabase(
-                get_db_path_for_environment(active_env, base_dir=self._env_base_dir)
+                get_db_path_for_environment(active_env, base_dir=self._env_base_dir),
+                temporary=is_temp,
             )
             self.db.settings.environment = active_env
         else:
             self.db = db
             self._env_base_dir = self.db.db_path.parent
-            active_env = detect_environment(self.db.settings.environment)
+            active_env = (
+                "Temporary"
+                if self.db.temporary
+                else detect_environment(self.db.settings.environment)
+            )
             self.db.settings.environment = active_env
         self._active_environment: str = active_env
         self._theme_mode: str = self.db.settings.theme_mode or "System"
@@ -305,9 +313,14 @@ class DeviceMonitorApp:
         except Exception:
             pass
         self._tk_version = tk_ver
+        config_display = (
+            "(Temporary — in-memory, cleared on close)"
+            if self.db.temporary
+            else self.db.db_path
+        )
         self.build_info: BuildInfo = get_build_info(
             tk_version=tk_ver,
-            config_path=self.db.db_path,
+            config_path=config_display,
             environment=self.db.settings.environment,
         )
         self.logger = configure_logging(self.build_info)
@@ -1020,9 +1033,18 @@ class DeviceMonitorApp:
         header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         header.columnconfigure(0, weight=1)
 
-        ttk.Label(header, text="Network Devices", style="PageTitle.TLabel").grid(
-            row=0, column=0, sticky="w"
+        title_wrap = ttk.Frame(header)
+        title_wrap.grid(row=0, column=0, sticky="w")
+        ttk.Label(title_wrap, text="Network Devices", style="PageTitle.TLabel").pack(
+            side=tk.LEFT
         )
+        self.temp_mode_badge = ttk.Label(
+            title_wrap,
+            text="Temporary Session (cleared on close)",
+            style="Warning.TLabel",
+        )
+        if self.db.temporary:
+            self.temp_mode_badge.pack(side=tk.LEFT, padx=(12, 0))
 
         actions = ttk.Frame(header)
         actions.grid(row=0, column=1, sticky="e")
@@ -1209,9 +1231,9 @@ class DeviceMonitorApp:
         paned.add(inspector_frame, weight=1)
 
         editor_outer, editor_inner = self._create_surface_card(
-            inspector_frame, title="Device Details", padding=14
+            inspector_frame, title="Device Details", padding=10
         )
-        editor_outer.pack(fill=tk.X, pady=(0, 12))
+        editor_outer.pack(fill=tk.X, pady=(0, 8))
 
         editor_card = ttk.Frame(editor_inner, style="CardBody.TFrame")
         editor_card.pack(fill=tk.X)
@@ -1219,12 +1241,12 @@ class DeviceMonitorApp:
 
         # Device Name + collapsible inline validation
         ttk.Label(editor_card, text="Device Name:", style="Card.TLabel").grid(
-            row=0, column=0, sticky=tk.W, pady=(0, 6), padx=(0, 8)
+            row=0, column=0, sticky=tk.W, pady=(0, 4), padx=(0, 8)
         )
         self.edit_name_var = tk.StringVar()
         self.edit_name_var.trace_add("write", lambda *_: self._clear_field_error("name"))
         self.name_entry = ttk.Entry(editor_card, textvariable=self.edit_name_var)
-        self.name_entry.grid(row=0, column=1, columnspan=2, sticky="ew", pady=(0, 6))
+        self.name_entry.grid(row=0, column=1, columnspan=2, sticky="ew", pady=(0, 4))
         self.name_entry.bind("<Return>", lambda _e: self._save_device_from_form())
         self.name_error_var = tk.StringVar(value="")
         self.name_error_label = ttk.Label(
@@ -1233,20 +1255,20 @@ class DeviceMonitorApp:
 
         # MAC Address (monospace) + collapsible inline validation
         ttk.Label(editor_card, text="MAC Address:", style="Card.TLabel").grid(
-            row=2, column=0, sticky=tk.W, pady=(0, 6), padx=(0, 8)
+            row=2, column=0, sticky=tk.W, pady=(0, 4), padx=(0, 8)
         )
         self.edit_mac_var = tk.StringVar()
         self.edit_mac_var.trace_add("write", lambda *_: self._clear_field_error("mac"))
         self.mac_entry = ttk.Entry(
             editor_card, textvariable=self.edit_mac_var, style="Mono.TEntry"
         )
-        self.mac_entry.grid(row=2, column=1, sticky="ew", pady=(0, 6))
+        self.mac_entry.grid(row=2, column=1, sticky="ew", pady=(0, 4))
         ttk.Button(
             editor_card,
             text="Copy",
             width=6,
             command=lambda: self._copy_to_clipboard(self.edit_mac_var.get()),
-        ).grid(row=2, column=2, padx=(8, 0), pady=(0, 6))
+        ).grid(row=2, column=2, padx=(8, 0), pady=(0, 4))
         self.mac_error_var = tk.StringVar(value="")
         self.mac_error_label = ttk.Label(
             editor_card, textvariable=self.mac_error_var, style="CardError.TLabel"
@@ -1254,29 +1276,29 @@ class DeviceMonitorApp:
 
         # Manufacturer
         ttk.Label(editor_card, text="Manufacturer:", style="Card.TLabel").grid(
-            row=4, column=0, sticky=tk.W, pady=(0, 6), padx=(0, 8)
+            row=4, column=0, sticky=tk.W, pady=(0, 4), padx=(0, 8)
         )
         self.edit_vendor_var = tk.StringVar(value="—")
         ttk.Label(editor_card, textvariable=self.edit_vendor_var, style="Card.TLabel").grid(
-            row=4, column=1, columnspan=2, sticky=tk.W, pady=(0, 6)
+            row=4, column=1, columnspan=2, sticky=tk.W, pady=(0, 4)
         )
 
         # IP Address (monospace) + collapsible inline validation
         ttk.Label(editor_card, text="IP Address:", style="Card.TLabel").grid(
-            row=5, column=0, sticky=tk.W, pady=(0, 6), padx=(0, 8)
+            row=5, column=0, sticky=tk.W, pady=(0, 4), padx=(0, 8)
         )
         self.edit_ip_var = tk.StringVar()
         self.edit_ip_var.trace_add("write", lambda *_: self._clear_field_error("ip"))
         self.ip_entry = ttk.Entry(
             editor_card, textvariable=self.edit_ip_var, style="Mono.TEntry"
         )
-        self.ip_entry.grid(row=5, column=1, sticky="ew", pady=(0, 6))
+        self.ip_entry.grid(row=5, column=1, sticky="ew", pady=(0, 4))
         ttk.Button(
             editor_card,
             text="Copy",
             width=6,
             command=lambda: self._copy_to_clipboard(self.edit_ip_var.get()),
-        ).grid(row=5, column=2, padx=(8, 0), pady=(0, 6))
+        ).grid(row=5, column=2, padx=(8, 0), pady=(0, 4))
         self.ip_error_var = tk.StringVar(value="")
         self.ip_error_label = ttk.Label(
             editor_card, textvariable=self.ip_error_var, style="CardError.TLabel"
@@ -1284,44 +1306,44 @@ class DeviceMonitorApp:
 
         # Hostname
         ttk.Label(editor_card, text="Hostname:", style="Card.TLabel").grid(
-            row=7, column=0, sticky=tk.W, pady=(0, 6), padx=(0, 8)
+            row=7, column=0, sticky=tk.W, pady=(0, 4), padx=(0, 8)
         )
         self.edit_hostname_var = tk.StringVar(value="—")
         ttk.Label(
             editor_card, textvariable=self.edit_hostname_var, style="CardMono.TLabel"
-        ).grid(row=7, column=1, columnspan=2, sticky=tk.W, pady=(0, 6))
+        ).grid(row=7, column=1, columnspan=2, sticky=tk.W, pady=(0, 4))
 
         # DHCP Server
         ttk.Label(editor_card, text="DHCP Server:", style="Card.TLabel").grid(
-            row=8, column=0, sticky=tk.W, pady=(0, 6), padx=(0, 8)
+            row=8, column=0, sticky=tk.W, pady=(0, 4), padx=(0, 8)
         )
         self.edit_dhcp_var = tk.StringVar(value="No")
         self.edit_dhcp_label = ttk.Label(
             editor_card, textvariable=self.edit_dhcp_var, style="Card.TLabel"
         )
-        self.edit_dhcp_label.grid(row=8, column=1, columnspan=2, sticky=tk.W, pady=(0, 6))
+        self.edit_dhcp_label.grid(row=8, column=1, columnspan=2, sticky=tk.W, pady=(0, 4))
 
         # Location (fixed placement, e.g. Living Room, Server Rack)
         ttk.Label(editor_card, text="Location:", style="Card.TLabel").grid(
-            row=9, column=0, sticky=tk.W, pady=(0, 6), padx=(0, 8)
+            row=9, column=0, sticky=tk.W, pady=(0, 4), padx=(0, 8)
         )
         self.edit_location_var = tk.StringVar()
         self.location_entry = ttk.Entry(editor_card, textvariable=self.edit_location_var)
         self.location_entry.grid(
-            row=9, column=1, columnspan=2, sticky="ew", pady=(0, 6)
+            row=9, column=1, columnspan=2, sticky="ew", pady=(0, 4)
         )
 
         # Notes
         ttk.Label(editor_card, text="Notes:", style="Card.TLabel").grid(
-            row=10, column=0, sticky=tk.W, pady=(0, 8), padx=(0, 8)
+            row=10, column=0, sticky=tk.W, pady=(0, 6), padx=(0, 8)
         )
         self.edit_notes_var = tk.StringVar()
         ttk.Entry(editor_card, textvariable=self.edit_notes_var).grid(
-            row=10, column=1, columnspan=2, sticky="ew", pady=(0, 8)
+            row=10, column=1, columnspan=2, sticky="ew", pady=(0, 6)
         )
 
         flags_row = ttk.Frame(editor_card, style="CardBody.TFrame")
-        flags_row.grid(row=11, column=0, columnspan=3, sticky="ew", pady=(0, 12))
+        flags_row.grid(row=11, column=0, columnspan=3, sticky="ew", pady=(0, 8))
         self.edit_saved_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(
             flags_row,
@@ -1340,7 +1362,7 @@ class DeviceMonitorApp:
 
         # Secondary actions (primary action on this view is Scan Network)
         btn_row1 = ttk.Frame(editor_card, style="CardBody.TFrame")
-        btn_row1.grid(row=12, column=0, columnspan=3, sticky="ew", pady=(0, 6))
+        btn_row1.grid(row=12, column=0, columnspan=3, sticky="ew", pady=(0, 4))
         btn_row1.columnconfigure(0, weight=1)
         btn_row1.columnconfigure(1, weight=1)
 
@@ -1360,7 +1382,7 @@ class DeviceMonitorApp:
         self.rescan_btn.grid(row=0, column=1, sticky="ew", padx=(4, 0))
 
         btn_row2 = ttk.Frame(editor_card, style="CardBody.TFrame")
-        btn_row2.grid(row=13, column=0, columnspan=3, sticky="ew", pady=(0, 6))
+        btn_row2.grid(row=13, column=0, columnspan=3, sticky="ew", pady=(0, 2))
         btn_row2.columnconfigure(0, weight=1)
         btn_row2.columnconfigure(1, weight=1)
 
@@ -1380,7 +1402,7 @@ class DeviceMonitorApp:
 
         # Web-Management Quick Access Card (Elevated Surface Card)
         web_outer, self.web_card = self._create_surface_card(
-            inspector_frame, title="Web & Port Access", padding=14
+            inspector_frame, title="Web & Port Access", padding=10
         )
         web_outer.pack(fill=tk.BOTH, expand=True)
 
@@ -1750,6 +1772,27 @@ class DeviceMonitorApp:
 
         ttk.Separator(env_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
 
+        cleanup_row = ttk.Frame(env_card, style="CardBody.TFrame")
+        cleanup_row.pack(fill=tk.X, pady=(0, 10))
+        cleanup_meta = ttk.Frame(cleanup_row, style="CardBody.TFrame")
+        cleanup_meta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 16))
+        ttk.Label(cleanup_meta, text="Cleanup Environment", style="CardBold.TLabel").pack(
+            anchor=tk.W
+        )
+        ttk.Label(
+            cleanup_meta,
+            text="Remove all saved and discovered device entries from the active environment",
+            style="CardMuted.TLabel",
+        ).pack(anchor=tk.W)
+        ttk.Button(
+            cleanup_row,
+            text="Cleanup Environment...",
+            style="Secondary.TButton",
+            command=self._cleanup_current_environment,
+        ).pack(side=tk.RIGHT)
+
+        ttk.Separator(env_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
+
         theme_row = ttk.Frame(env_card, style="CardBody.TFrame")
         theme_row.pack(fill=tk.X)
         theme_meta = ttk.Frame(theme_row, style="CardBody.TFrame")
@@ -1973,7 +2016,7 @@ class DeviceMonitorApp:
         self.env_badge_label = ttk.Label(
             self.status_bar,
             text=f"[{self._active_environment}]",
-            style="EnvBadge.TLabel",
+            style="Warning.TLabel" if self.db.temporary else "EnvBadge.TLabel",
             cursor="hand2",
         )
         self.env_badge_label.pack(side=tk.RIGHT, padx=(4, 4))
@@ -2036,11 +2079,12 @@ class DeviceMonitorApp:
             self.db.save()
 
             # 2. Switch to target environment database & remember choice
+            is_temp = is_temporary_environment(selected)
             new_db_path = get_db_path_for_environment(
                 selected, base_dir=self._env_base_dir
             )
             save_active_environment(selected, base_dir=self._env_base_dir)
-            self.db = DeviceDatabase(new_db_path)
+            self.db = DeviceDatabase(new_db_path, temporary=is_temp)
             self.db.settings.environment = selected
             self.db.settings.nav_collapsed = self._nav_collapsed
             self.db.settings.theme_mode = self._theme_mode
@@ -2051,18 +2095,32 @@ class DeviceMonitorApp:
             # 3. Reload UI state from the new environment's database
             self._apply_db_state_to_ui()
 
-            # 4. Update BuildInfo, Status Bar badge, and About view
+            # 4. Update BuildInfo, Status Bar badge, Temporary indicator, and About view
+            config_display: Path | str = (
+                "(Temporary — in-memory, cleared on close)"
+                if is_temp
+                else self.db.db_path
+            )
             self.build_info = get_build_info(
                 tk_version=self._tk_version,
                 log_path=Path(self.build_info.log_path),
-                config_path=self.db.db_path,
+                config_path=config_display,
                 environment=selected,
             )
             self._refresh_build_info_display()
-            self.logger.info("Switched environment to %s (%s)", selected, self.db.db_path)
-            self.status_var.set(
-                f"Switched to [{selected}] environment ({len(self.db.devices)} device(s))."
+            self.logger.info(
+                "Switched environment to %s (%s)",
+                selected,
+                "in-memory temporary" if is_temp else self.db.db_path,
             )
+            if is_temp:
+                self.status_var.set(
+                    "Switched to [Temporary] session (starts empty; cleared on close)."
+                )
+            else:
+                self.status_var.set(
+                    f"Switched to [{selected}] environment ({len(self.db.devices)} device(s))."
+                )
         finally:
             self._switching_env = False
 
@@ -2135,12 +2193,78 @@ class DeviceMonitorApp:
         self._schedule_auto_scan_if_enabled()
 
     def _refresh_build_info_display(self) -> None:
-        self.env_badge_label.configure(text=f"[{self._active_environment}]")
+        is_temp = self.db.temporary
+        self.env_badge_label.configure(
+            text=f"[{self._active_environment}]",
+            style="Warning.TLabel" if is_temp else "EnvBadge.TLabel",
+        )
+        if hasattr(self, "temp_mode_badge"):
+            if is_temp:
+                if not self.temp_mode_badge.winfo_ismapped():
+                    self.temp_mode_badge.pack(side=tk.LEFT, padx=(12, 0))
+            else:
+                self.temp_mode_badge.pack_forget()
         self.build_info_label.configure(text=self.build_info.status_bar_text)
         self.system_info_text.configure(state=tk.NORMAL)
         self.system_info_text.delete("1.0", tk.END)
         self.system_info_text.insert("1.0", self.build_info.format_system_info())
         self.system_info_text.configure(state=tk.DISABLED)
+
+    def _cleanup_current_environment(self, confirm: bool = True) -> int:
+        if self._is_scanning or self._is_rescanning:
+            self.status_var.set(
+                "Finish or cancel the active scan before cleaning up the environment."
+            )
+            return 0
+        count = len(self.db.devices)
+        if count == 0:
+            if confirm:
+                messagebox.showinfo(
+                    "Cleanup Environment",
+                    f"The '{self._active_environment}' environment already has no devices.",
+                    parent=self.root,
+                )
+            self.status_var.set(
+                f"Environment [{self._active_environment}] has no devices to clear."
+            )
+            return 0
+        if confirm and not messagebox.askyesno(
+            "Cleanup Environment",
+            f"Remove all {count} device(s) from the '{self._active_environment}' environment?\n\n"
+            "Other environments and their device lists will remain unchanged.\n"
+            "This action cannot be undone.",
+            icon="warning",
+            parent=self.root,
+        ):
+            return 0
+
+        removed = self.db.clear_devices()
+        self._selected_mac = None
+        self._clear_form_errors()
+        self.edit_name_var.set("")
+        self.edit_mac_var.set("")
+        self.edit_vendor_var.set("—")
+        self.edit_ip_var.set("")
+        self.edit_hostname_var.set("—")
+        self.edit_dhcp_var.set("No")
+        self.edit_dhcp_label.configure(style="Card.TLabel")
+        self.edit_location_var.set("")
+        self.edit_notes_var.set("")
+        self.edit_saved_var.set(True)
+        self.edit_mobile_var.set(False)
+        self._sync_location_entry_state()
+        self._render_web_buttons(None)
+        self._refresh_device_table()
+        self._refresh_history_table()
+        self.logger.info(
+            "Cleaned up environment %s (%d device(s) removed)",
+            self._active_environment,
+            removed,
+        )
+        self.status_var.set(
+            f"Cleared {removed} device(s) from [{self._active_environment}] environment."
+        )
+        return removed
 
     # ------------------------------------------------------------------
     # Non-Blocking Startup Network Detection
@@ -2181,7 +2305,21 @@ class DeviceMonitorApp:
         if not self.subnet_var.get().strip() and auto_subnet:
             self.subnet_var.set(auto_subnet)
         if not self._is_scanning and not self._is_rescanning:
-            self.status_var.set(f"Ready (Local IP: {self.local_ip})")
+            matched_env = (
+                None
+                if self.db.temporary
+                else find_environment_for_subnet(
+                    auto_subnet,
+                    base_dir=self._env_base_dir,
+                    exclude_env=self._active_environment,
+                )
+            )
+            if matched_env:
+                self.status_var.set(
+                    f"Ready (Local IP: {self.local_ip}) — Detected '{matched_env}' subnet ({auto_subnet}); click [{self._active_environment}] to switch."
+                )
+            else:
+                self.status_var.set(f"Ready (Local IP: {self.local_ip})")
 
     # ------------------------------------------------------------------
     # Table Population & Sorting
@@ -2725,29 +2863,33 @@ class DeviceMonitorApp:
             ).pack(anchor=tk.W, pady=6)
             return
 
-        header_text = f"{dev.display_name} ({dev.ip or 'No IP'})"
-        ttk.Label(
-            self.web_buttons_container,
-            text=header_text,
-            style="CardBold.TLabel",
-        ).pack(anchor=tk.W, pady=(0, 8))
-
         if not dev.online:
             wol_frame = ttk.Frame(self.web_buttons_container, style="CardBody.TFrame")
-            wol_frame.pack(fill=tk.X, pady=(0, 8))
+            wol_frame.pack(fill=tk.X)
             ttk.Label(
                 wol_frame,
-                text="Device is currently Offline. Port and web links are unavailable.",
+                text="Offline — port and web links unavailable.",
                 style="CardError.TLabel",
                 wraplength=260,
-            ).pack(anchor=tk.W, pady=(0, 8))
+            ).pack(anchor=tk.W, pady=(0, 4))
+            last_online_text = (
+                f"Last seen online: {dev.last_seen}"
+                if dev.last_seen.strip()
+                else "Last seen online: Never seen online"
+            )
+            ttk.Label(
+                wol_frame,
+                text=last_online_text,
+                style="CardMono.TLabel" if dev.last_seen.strip() else "CardMuted.TLabel",
+                wraplength=260,
+            ).pack(anchor=tk.W, pady=(0, 6))
             if is_valid_mac(dev.mac):
                 ttk.Button(
                     wol_frame,
                     text=f"Send Wake-on-LAN ({dev.mac})",
                     style="Secondary.TButton",
                     command=lambda d=dev: self._send_wol_to_device(d),
-                ).pack(fill=tk.X, pady=(0, 6))
+                ).pack(fill=tk.X, pady=(0, 4))
             if dev.open_ports:
                 last_ports = ", ".join(map(str, dev.open_ports))
                 ttk.Label(
@@ -2762,7 +2904,7 @@ class DeviceMonitorApp:
         # Always reserve bottom space for direct HTTP/HTTPS buttons first so they are never clipped
         if dev.ip:
             direct_frame = ttk.Frame(self.web_buttons_container, style="CardBody.TFrame")
-            direct_frame.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+            direct_frame.pack(side=tk.BOTTOM, fill=tk.X, pady=(6, 0))
             direct_frame.columnconfigure(0, weight=1)
             direct_frame.columnconfigure(1, weight=1)
             ttk.Button(
@@ -2779,12 +2921,6 @@ class DeviceMonitorApp:
             ).grid(row=0, column=1, sticky="ew", padx=(4, 0))
 
         if urls:
-            ttk.Label(
-                self.web_buttons_container,
-                text=f"Open ports ({len(urls)}) — click to launch:",
-                style="CardMuted.TLabel",
-            ).pack(anchor=tk.W, pady=(0, 6))
-
             canvas_frame = ttk.Frame(self.web_buttons_container, style="CardBody.TFrame")
             canvas_frame.pack(fill=tk.BOTH, expand=True)
 
@@ -2792,7 +2928,7 @@ class DeviceMonitorApp:
                 canvas_frame,
                 borderwidth=0,
                 highlightthickness=0,
-                height=1,
+                height=68,
                 bg=self._palette["surface"],
             )
             scrollbar = ttk.Scrollbar(
@@ -3296,20 +3432,85 @@ class DeviceMonitorApp:
     # Network Scanning & Background Monitoring (Non-Blocking + Cancellable)
     # ------------------------------------------------------------------
 
-    def start_network_scan(self) -> None:
+    def _detect_subnet_mismatch(
+        self, target_net: ipaddress.IPv4Network
+    ) -> tuple[bool, str]:
+        """Return (True, existing_subnets_summary) if scanning `target_net` would mix
+        a completely different subnet into a populated non-Temporary environment."""
+        if self.db.temporary:
+            return (False, "")
+        existing_ips: list[ipaddress.IPv4Address] = []
+        for dev in self.db.devices.values():
+            if not dev.ip:
+                continue
+            try:
+                existing_ips.append(ipaddress.IPv4Address(dev.ip))
+            except ipaddress.AddressValueError:
+                continue
+        if not existing_ips:
+            return (False, "")
+        if any(ip in target_net for ip in existing_ips):
+            return (False, "")
+
+        # Collect distinct /24 summaries of existing devices for a clear warning
+        existing_nets = sorted(
+            {str(ipaddress.IPv4Network(f"{ip}/24", strict=False)) for ip in existing_ips}
+        )
+        summary = ", ".join(existing_nets[:3])
+        if len(existing_nets) > 3:
+            summary += f" (+{len(existing_nets) - 3} more)"
+        return (True, summary)
+
+    def start_network_scan(self, is_auto: bool = False) -> None:
         if self._is_scanning:
             return
         self._clear_subnet_error()
         subnet = self.subnet_var.get().strip()
+        target_net: ipaddress.IPv4Network | None = None
         if subnet:
             try:
-                ipaddress.IPv4Network(subnet, strict=False)
+                target_net = ipaddress.IPv4Network(subnet, strict=False)
             except ValueError:
                 self.subnet_error_var.set("Invalid IPv4 CIDR (e.g. 192.168.1.0/24).")
                 self.subnet_error_label.grid(row=1, column=1, sticky="e", pady=(2, 0))
                 self.subnet_entry.focus_set()
                 self.status_var.set(f"Invalid subnet: '{subnet}'")
                 return
+
+        if target_net is not None:
+            is_mismatch, existing_summary = self._detect_subnet_mismatch(target_net)
+            if is_mismatch:
+                if is_auto:
+                    self.status_var.set(
+                        f"Auto-scan skipped: '{subnet}' does not match [{self._active_environment}] ({existing_summary})."
+                    )
+                    return
+                matched_env = find_environment_for_subnet(
+                    str(target_net),
+                    base_dir=self._env_base_dir,
+                    exclude_env=self._active_environment,
+                )
+                tip = (
+                    f"\nNote: '{subnet}' matches your saved '{matched_env}' environment."
+                    if matched_env
+                    else ""
+                )
+                choice = messagebox.askyesnocancel(
+                    "Subnet Mismatch",
+                    f"The target subnet '{subnet}' does not match existing devices in "
+                    f"'{self._active_environment}' ({existing_summary}).{tip}\n\n"
+                    f"• Yes = Switch to [Temporary] and scan there (keeps '{self._active_environment}' clean)\n"
+                    f"• No = Scan into '{self._active_environment}' anyway\n"
+                    "• Cancel = Abort scan",
+                    icon="warning",
+                    parent=self.root,
+                )
+                if choice is None:
+                    self.status_var.set("Network scan cancelled.")
+                    return
+                if choice is True:
+                    self._switch_environment("Temporary")
+                    self.subnet_var.set(subnet)
 
         self.db.settings.subnet = subnet
         self.db.save()
@@ -3667,7 +3868,7 @@ class DeviceMonitorApp:
     def _auto_scan_tick(self) -> None:
         self._auto_scan_after_id = None
         if self.db.settings.auto_scan_enabled and not self._is_scanning:
-            self.start_network_scan()
+            self.start_network_scan(is_auto=True)
         self._schedule_auto_scan_if_enabled()
 
     @staticmethod
@@ -3688,8 +3889,12 @@ class DeviceMonitorApp:
         self._closed = True
         self._cancel_scan = True
         self._cancel_rescan = True
-        self._sync_settings_from_ui()
-        self.db.save()
+        if self.db.temporary:
+            self.db.devices.clear()
+            self.db.history.clear()
+        else:
+            self._sync_settings_from_ui()
+            self.db.save()
         self.root.destroy()
 
 

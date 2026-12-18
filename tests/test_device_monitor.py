@@ -814,6 +814,162 @@ Ethernet adapter USB Lab NIC:
             "192.168.178.25",
         )
 
+    def test_temporary_environment_cleanup_and_offline_last_seen(self) -> None:
+        import tkinter as tk
+        from device_monitor.database import get_db_path_for_environment
+        from device_monitor.gui import DeviceMonitorApp
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            home_path = get_db_path_for_environment("Home", base_dir=tmp_path)
+            lab_path = get_db_path_for_environment("Lab", base_dir=tmp_path)
+
+            db_home = DeviceDatabase(home_path)
+            db_home.upsert_manual_device(
+                mac="00:11:32:AA:BB:CC", name="Home NAS", ip="192.168.178.50"
+            )
+            db_home.upsert_manual_device(
+                mac="AA:BB:CC:DD:EE:02", name="Never Seen Dev", ip="192.168.178.99"
+            )
+            db_home.devices["00:11:32:AA:BB:CC"].last_seen = "2026-12-18 14:30:00"
+            db_home.devices["00:11:32:AA:BB:CC"].online = False
+            db_home.devices["AA:BB:CC:DD:EE:02"].last_seen = ""
+            db_home.devices["AA:BB:CC:DD:EE:02"].online = False
+            db_home.save()
+
+            db_lab = DeviceDatabase(lab_path)
+            db_lab.upsert_manual_device(
+                mac="11:22:33:44:55:66", name="Lab Server", ip="10.0.10.10"
+            )
+
+            root = tk.Tk()
+            root.withdraw()
+            app = DeviceMonitorApp(root, db_home)
+
+            # Issue #4: Offline device with last_seen shows timestamp; never-seen shows empty state
+            app._render_web_buttons(db_home.devices["00:11:32:AA:BB:CC"])
+            texts_seen = [
+                w.cget("text")
+                for child in app.web_buttons_container.winfo_children()
+                for w in child.winfo_children()
+                if "text" in w.keys()
+            ]
+            self.assertTrue(
+                any("Last seen online: 2026-12-18 14:30:00" in t for t in texts_seen)
+            )
+
+            app._render_web_buttons(db_home.devices["AA:BB:CC:DD:EE:02"])
+            texts_never = [
+                w.cget("text")
+                for child in app.web_buttons_container.winfo_children()
+                for w in child.winfo_children()
+                if "text" in w.keys()
+            ]
+            self.assertTrue(
+                any("Never seen online" in t for t in texts_never)
+            )
+
+            # Issue #1: Switch to Temporary environment -> starts empty, distinct style, never persists
+            app._switch_environment("Temporary")
+            self.assertTrue(app.db.temporary)
+            self.assertEqual(app.env_badge_label.cget("text"), "[Temporary]")
+            self.assertEqual(app.env_badge_label.cget("style"), "Warning.TLabel")
+            self.assertEqual(len(app.db.devices), 0)
+
+            app.db.upsert_manual_device(
+                mac="DE:AD:BE:EF:00:01", name="Guest Router", ip="192.168.50.1"
+            )
+            self.assertEqual(len(app.db.devices), 1)
+            temp_file = get_db_path_for_environment("Temporary", base_dir=tmp_path)
+            self.assertFalse(temp_file.exists())
+
+            # Reopening Temporary DB starts empty, and Home DB is completely untouched
+            reopened_temp = DeviceDatabase(temp_file, temporary=True)
+            self.assertEqual(len(reopened_temp.devices), 0)
+            self.assertEqual(len(DeviceDatabase(home_path).devices), 2)
+
+            # Issue #3: Switch back to Home and run Cleanup Environment -> clears Home only, Lab untouched
+            app._switch_environment("Home")
+            self.assertEqual(len(app.db.devices), 2)
+            removed = app._cleanup_current_environment(confirm=False)
+            self.assertEqual(removed, 2)
+            self.assertEqual(len(app.db.devices), 0)
+            self.assertEqual(len(DeviceDatabase(home_path).devices), 0)
+            self.assertEqual(len(DeviceDatabase(lab_path).devices), 1)
+
+            app._on_close()
+
+    def test_smart_subnet_mismatch_guardrail_and_startup_hint(self) -> None:
+        import tkinter as tk
+        from device_monitor.database import (
+            find_environment_for_subnet,
+            get_db_path_for_environment,
+        )
+        from device_monitor.gui import DeviceMonitorApp
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            home_path = get_db_path_for_environment("Home", base_dir=tmp_path)
+            office_path = get_db_path_for_environment("Office", base_dir=tmp_path)
+
+            db_home = DeviceDatabase(home_path)
+            db_home.settings.subnet = "192.168.178.0/24"
+            db_home.upsert_manual_device(
+                mac="00:11:32:AA:BB:CC", name="Home NAS", ip="192.168.178.50"
+            )
+
+            db_office = DeviceDatabase(office_path)
+            db_office.settings.subnet = "10.20.0.0/24"
+            db_office.save()
+
+            # Lookup detects Office owns 10.20.0.0/24
+            self.assertEqual(
+                find_environment_for_subnet(
+                    "10.20.0.0/24", base_dir=tmp_path, exclude_env="Home"
+                ),
+                "Office",
+            )
+            self.assertIsNone(
+                find_environment_for_subnet(
+                    "172.16.99.0/24", base_dir=tmp_path, exclude_env="Home"
+                )
+            )
+
+            root = tk.Tk()
+            root.withdraw()
+            app = DeviceMonitorApp(root, db_home)
+
+            # Same subnet -> no mismatch
+            mismatch_same, _ = app._detect_subnet_mismatch(
+                ipaddress.IPv4Network("192.168.178.0/24")
+            )
+            self.assertFalse(mismatch_same)
+
+            # Different subnet on populated Home -> mismatch detected
+            mismatch_diff, summary = app._detect_subnet_mismatch(
+                ipaddress.IPv4Network("10.20.0.0/24")
+            )
+            self.assertTrue(mismatch_diff)
+            self.assertIn("192.168.178.0/24", summary)
+
+            # Auto-scan silently skips on mismatch without starting a scan
+            app.subnet_var.set("10.20.0.0/24")
+            app.start_network_scan(is_auto=True)
+            self.assertFalse(app._is_scanning)
+            self.assertIn("Auto-scan skipped", app.status_var.get())
+
+            # Startup detection shows non-intrusive hint when connected to Office subnet
+            app._on_local_network_detected("10.20.0.5", "10.20.0.0/24", ["10.20.0.0/24"])
+            self.assertIn("Office", app.status_var.get())
+
+            # Temporary mode never triggers mismatch
+            app._switch_environment("Temporary")
+            mismatch_temp, _ = app._detect_subnet_mismatch(
+                ipaddress.IPv4Network("10.20.0.0/24")
+            )
+            self.assertFalse(mismatch_temp)
+            app._on_close()
+
 
 if __name__ == "__main__":
     unittest.main()

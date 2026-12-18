@@ -246,6 +246,8 @@ class AppSettings:
             "lab": "Lab",
             "test": "Lab",
             "office": "Office",
+            "temporary": "Temporary",
+            "temp": "Temporary",
         }
         environment = env_map.get(raw_env, "Home")
         raw_theme = str(data.get("theme_mode", "System") or "System").strip().lower()
