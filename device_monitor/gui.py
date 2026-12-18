@@ -295,6 +295,7 @@ class DeviceMonitorApp:
         self._is_rescanning = False
         self._cancel_scan = False
         self._cancel_rescan = False
+        self._suppress_tree_select = False
         self._auto_scan_after_id: str | None = None
         self._selected_mac: str | None = self.db.settings.selected_mac or None
         self._sort_col: str = self.db.settings.sort_col or "ip"
@@ -1074,6 +1075,7 @@ class DeviceMonitorApp:
         self.scan_btn = ttk.Button(
             actions,
             text="Scan Network",
+            width=14,
             style="Primary.TButton",
             command=self.start_network_scan,
         )
@@ -1376,6 +1378,7 @@ class DeviceMonitorApp:
         self.rescan_btn = ttk.Button(
             btn_row1,
             text="Rescan",
+            width=13,
             style="Secondary.TButton",
             command=self._rescan_selected_device,
         )
@@ -2462,7 +2465,13 @@ class DeviceMonitorApp:
 
         filtered.sort(key=self._device_sort_key, reverse=self._sort_desc)
 
-        self.tree.delete(*self.tree.get_children())
+        # Update Treeview rows in-place to avoid flicker and preserve scroll position
+        desired_macs = [dev.mac for dev in filtered]
+        desired_set = set(desired_macs)
+        for existing_id in self.tree.get_children():
+            if existing_id not in desired_set:
+                self.tree.delete(existing_id)
+
         for idx, dev in enumerate(filtered):
             status_str = self._format_status(dev)
             saved_str = "Saved" if dev.saved else "Discovered"
@@ -2475,29 +2484,39 @@ class DeviceMonitorApp:
             change_str = dev.last_change_summary or (
                 f"Seen: {dev.last_seen}" if dev.last_seen else "Never seen"
             )
-
-            tag = self._row_tag(dev, idx)
-            self.tree.insert(
-                "",
-                tk.END,
-                iid=dev.mac,
-                values=(
-                    status_str,
-                    saved_str,
-                    dev.display_name,
-                    location_str,
-                    dev.mac,
-                    dev.manufacturer,
-                    dev.ip or "—",
-                    ports_str,
-                    web_str,
-                    change_str,
-                ),
-                tags=(tag,),
+            row_values = (
+                status_str,
+                saved_str,
+                dev.display_name,
+                location_str,
+                dev.mac,
+                dev.manufacturer,
+                dev.ip or "—",
+                ports_str,
+                web_str,
+                change_str,
             )
+            tag = self._row_tag(dev, idx)
+            if self.tree.exists(dev.mac):
+                self.tree.item(dev.mac, values=row_values, tags=(tag,))
+                self.tree.move(dev.mac, "", idx)
+            else:
+                self.tree.insert(
+                    "",
+                    idx,
+                    iid=dev.mac,
+                    values=row_values,
+                    tags=(tag,),
+                )
 
         if self._selected_mac and self.tree.exists(self._selected_mac):
-            self.tree.selection_set(self._selected_mac)
+            current_sel = self.tree.selection()
+            if current_sel != (self._selected_mac,):
+                self._suppress_tree_select = True
+                try:
+                    self.tree.selection_set(self._selected_mac)
+                finally:
+                    self._suppress_tree_select = False
 
     @staticmethod
     def _format_location(dev: Device) -> str:
@@ -2785,6 +2804,8 @@ class DeviceMonitorApp:
     # ------------------------------------------------------------------
 
     def _on_tree_select(self, _event: object = None) -> None:
+        if self._suppress_tree_select:
+            return
         sel = self.tree.selection()
         if not sel:
             return
@@ -3721,7 +3742,8 @@ class DeviceMonitorApp:
 
         events = self.db.apply_scan_results(synthetic)
         self._refresh_device_table()
-        self._refresh_history_table()
+        if events:
+            self._refresh_history_table()
         updated = self.db.devices.get(mac)
         if updated:
             self._populate_form(updated)
