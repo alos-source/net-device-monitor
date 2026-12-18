@@ -284,6 +284,7 @@ class DeviceMonitorApp:
         self._palette: dict[str, str] = DARK_PALETTE if self._is_dark_mode else LIGHT_PALETTE
         self._surface_cards: list[tk.Frame] = []
         self._kpi_tiles: dict[str, dict[str, object]] = {}
+        self._last_kpi_state: tuple | None = None
         self._switching_env: bool = False
         self.root.title("Network Device Monitor")
         self._apply_app_icon()
@@ -296,6 +297,7 @@ class DeviceMonitorApp:
         self._cancel_scan = False
         self._cancel_rescan = False
         self._suppress_tree_select = False
+        self._web_buttons_state: tuple | None = None
         self._auto_scan_after_id: str | None = None
         self._selected_mac: str | None = self.db.settings.selected_mac or None
         self._sort_col: str = self.db.settings.sort_col or "ip"
@@ -932,7 +934,7 @@ class DeviceMonitorApp:
             except tk.TclError:
                 pass
         self._surface_cards = alive_cards
-        self._update_kpi_tile_styles()
+        self._update_kpi_tile_styles(force=True)
 
     def _on_theme_changed(self) -> None:
         if self._switching_env:
@@ -1485,7 +1487,7 @@ class DeviceMonitorApp:
             self.filter_changed_var.set(not self.filter_changed_var.get())
             self._on_filter_changed()
 
-    def _update_kpi_tile_styles(self) -> None:
+    def _update_kpi_tile_styles(self, force: bool = False) -> None:
         if not self._kpi_tiles:
             return
         pal = self._palette
@@ -1494,6 +1496,17 @@ class DeviceMonitorApp:
             "saved": bool(hasattr(self, "filter_saved_var") and self.filter_saved_var.get()),
             "alerts": bool(hasattr(self, "filter_changed_var") and self.filter_changed_var.get()),
         }
+        kpi_state = (
+            self._is_dark_mode,
+            active_map["online"],
+            active_map["saved"],
+            active_map["alerts"],
+            tuple(str(self._kpi_tiles[k]["val_var"].get()) for k in self._kpi_tiles),  # type: ignore[union-attr]
+        )
+        if not force and kpi_state == self._last_kpi_state:
+            return
+        self._last_kpi_state = kpi_state
+
         for key, meta in self._kpi_tiles.items():
             is_active = active_map.get(key, False)
             bg = pal["nav_active_bg"] if is_active else pal["surface"]
@@ -1506,14 +1519,25 @@ class DeviceMonitorApp:
             elif key == "online" and not is_active:
                 fg = pal["success"]
 
-            meta["outer"].configure(  # type: ignore[union-attr]
-                bg=bg, highlightbackground=border, highlightcolor=border
-            )
-            meta["inner"].configure(bg=bg)  # type: ignore[union-attr]
-            meta["val_lbl"].configure(bg=bg, fg=fg)  # type: ignore[union-attr]
-            meta["cap_lbl"].configure(  # type: ignore[union-attr]
-                bg=bg, fg=pal["nav_active_fg"] if is_active else pal["fg_muted"]
-            )
+            outer = meta["outer"]
+            inner = meta["inner"]
+            val_lbl = meta["val_lbl"]
+            cap_lbl = meta["cap_lbl"]
+            cap_fg = pal["nav_active_fg"] if is_active else pal["fg_muted"]
+
+            if (
+                outer.cget("bg") != bg  # type: ignore[union-attr]
+                or outer.cget("highlightbackground") != border  # type: ignore[union-attr]
+            ):
+                outer.configure(  # type: ignore[union-attr]
+                    bg=bg, highlightbackground=border, highlightcolor=border
+                )
+            if inner.cget("bg") != bg:  # type: ignore[union-attr]
+                inner.configure(bg=bg)  # type: ignore[union-attr]
+            if val_lbl.cget("bg") != bg or val_lbl.cget("fg") != fg:  # type: ignore[union-attr]
+                val_lbl.configure(bg=bg, fg=fg)  # type: ignore[union-attr]
+            if cap_lbl.cget("bg") != bg or cap_lbl.cget("fg") != cap_fg:  # type: ignore[union-attr]
+                cap_lbl.configure(bg=bg, fg=cap_fg)  # type: ignore[union-attr]
 
     # ------------------------------------------------------------------
     # View 2: Parameter Change History & Alerts Log
@@ -2466,9 +2490,12 @@ class DeviceMonitorApp:
         filtered.sort(key=self._device_sort_key, reverse=self._sort_desc)
 
         # Update Treeview rows in-place to avoid flicker and preserve scroll position
+        current_order = list(self.tree.get_children())
         desired_macs = [dev.mac for dev in filtered]
         desired_set = set(desired_macs)
-        for existing_id in self.tree.get_children():
+        order_changed = current_order != desired_macs
+
+        for existing_id in current_order:
             if existing_id not in desired_set:
                 self.tree.delete(existing_id)
 
@@ -2498,8 +2525,12 @@ class DeviceMonitorApp:
             )
             tag = self._row_tag(dev, idx)
             if self.tree.exists(dev.mac):
-                self.tree.item(dev.mac, values=row_values, tags=(tag,))
-                self.tree.move(dev.mac, "", idx)
+                if tuple(self.tree.item(dev.mac, "values")) != row_values or tuple(
+                    self.tree.item(dev.mac, "tags")
+                ) != (tag,):
+                    self.tree.item(dev.mac, values=row_values, tags=(tag,))
+                if order_changed:
+                    self.tree.move(dev.mac, "", idx)
             else:
                 self.tree.insert(
                     "",
@@ -2871,7 +2902,23 @@ class DeviceMonitorApp:
         else:
             self.location_entry.configure(state=tk.NORMAL)
 
-    def _render_web_buttons(self, dev: Device | None) -> None:
+    def _render_web_buttons(self, dev: Device | None, force: bool = False) -> None:
+        new_state = (
+            None
+            if dev is None
+            else (
+                dev.mac,
+                dev.online,
+                dev.ip,
+                tuple(dev.open_ports),
+                "" if dev.online else dev.last_seen,
+                self._is_dark_mode,
+            )
+        )
+        if not force and new_state == self._web_buttons_state and self.web_buttons_container.winfo_children():
+            return
+        self._web_buttons_state = new_state
+
         for child in self.web_buttons_container.winfo_children():
             child.destroy()
 
@@ -3649,8 +3696,8 @@ class DeviceMonitorApp:
         self._is_rescanning = True
         self._cancel_rescan = False
         self.rescan_btn.configure(state=tk.DISABLED, text="Rescanning...")
-        self.progress_bar.configure(mode="indeterminate")
-        self.progress_bar.start(12)
+        self.progress_bar.configure(mode="determinate")
+        self.progress_var.set(0.2)
         self.cancel_scan_btn.configure(state=tk.NORMAL)
         self.cancel_scan_btn.pack(side=tk.LEFT, padx=(0, 8))
         self.status_var.set(f"Rescanning {dev.display_name} ({ip})...")
@@ -3661,10 +3708,12 @@ class DeviceMonitorApp:
                 if self._cancel_rescan:
                     self._run_on_ui(self._on_single_rescan_cancelled, ip)
                     return
+                self._run_on_ui(self.progress_var.set, 0.55)
                 open_ports = scan_device_ports(ip, ports, timeout=0.35)
                 if self._cancel_rescan:
                     self._run_on_ui(self._on_single_rescan_cancelled, ip)
                     return
+                self._run_on_ui(self.progress_var.set, 0.85)
                 dhcp_servers = detect_dhcp_servers(local_ip=self.local_ip)
                 if self._cancel_rescan:
                     self._run_on_ui(self._on_single_rescan_cancelled, ip)
@@ -3687,8 +3736,6 @@ class DeviceMonitorApp:
     def _finish_rescan_ui(self) -> None:
         self._is_rescanning = False
         self.rescan_btn.configure(state=tk.NORMAL, text="Rescan")
-        self.progress_bar.stop()
-        self.progress_bar.configure(mode="determinate")
         self.progress_var.set(0.0)
         if not self._is_scanning:
             self.cancel_scan_btn.pack_forget()
@@ -3716,37 +3763,20 @@ class DeviceMonitorApp:
         if dev is None:
             return
 
-        synthetic: list[dict] = []
-        for other_mac, other_dev in self.db.devices.items():
-            if other_mac == mac:
-                if is_online:
-                    synthetic.append(
-                        {
-                            "mac": mac,
-                            "ip": ip,
-                            "hostname": dev.hostname,
-                            "open_ports": open_ports,
-                            "is_dhcp_server": is_dhcp,
-                        }
-                    )
-            elif other_dev.online:
-                synthetic.append(
-                    {
-                        "mac": other_mac,
-                        "ip": other_dev.ip,
-                        "hostname": other_dev.hostname,
-                        "open_ports": other_dev.open_ports,
-                        "is_dhcp_server": other_dev.is_dhcp_server,
-                    }
-                )
-
-        events = self.db.apply_scan_results(synthetic)
+        events = self.db.apply_single_device_rescan(
+            mac=mac,
+            ip=ip,
+            is_online=is_online,
+            open_ports=open_ports,
+            is_dhcp_server=is_dhcp,
+        )
         self._refresh_device_table()
         if events:
             self._refresh_history_table()
         updated = self.db.devices.get(mac)
-        if updated:
-            self._populate_form(updated)
+        if updated and self._selected_mac == mac:
+            if events:
+                self._populate_form(updated)
             self._render_web_buttons(updated)
         ports_str = ", ".join(map(str, open_ports)) if open_ports else "none"
         self.status_var.set(

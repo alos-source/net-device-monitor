@@ -749,6 +749,125 @@ class DeviceDatabase:
             self.save()
             return new_events
 
+    def apply_single_device_rescan(
+        self,
+        mac: str,
+        ip: str,
+        is_online: bool,
+        open_ports: list[int],
+        is_dhcp_server: bool = False,
+    ) -> list[ChangeEvent]:
+        """Update only a single rescanned device without touching other devices' timestamps."""
+        norm_mac = normalize_mac(mac)
+        sorted_ports = sorted({int(p) for p in open_ports})
+        with self._lock:
+            existing = self.devices.get(norm_mac)
+            if existing is None:
+                return []
+
+            ts = now_iso()
+            new_events: list[ChangeEvent] = []
+            device_changes: list[str] = []
+
+            if is_online:
+                was_never_seen = not existing.last_seen
+                if not existing.online:
+                    existing.online = True
+                    if was_never_seen:
+                        evt = self._record_event(
+                            mac=norm_mac,
+                            device_name=existing.display_name,
+                            change_type="STATUS_CHANGED",
+                            old_value="Never Seen",
+                            new_value=f"Online ({ip})",
+                            description=f"{existing.display_name} [{norm_mac}] is now Online at {ip}",
+                        )
+                        device_changes.append(f"Now Online at {ip}")
+                    else:
+                        evt = self._record_event(
+                            mac=norm_mac,
+                            device_name=existing.display_name,
+                            change_type="STATUS_CHANGED",
+                            old_value="Offline",
+                            new_value="Online",
+                            description=f"{existing.display_name} [{norm_mac}] came back Online at {ip}",
+                        )
+                        device_changes.append("Came Online")
+                    new_events.append(evt)
+
+                if not was_never_seen and existing.open_ports != sorted_ports:
+                    old_set = set(existing.open_ports)
+                    new_set = set(sorted_ports)
+                    opened = sorted(new_set - old_set)
+                    closed = sorted(old_set - new_set)
+                    diff_parts: list[str] = []
+                    if opened:
+                        diff_parts.append(f"+opened {opened}")
+                    if closed:
+                        diff_parts.append(f"-closed {closed}")
+                    diff_summary = ", ".join(diff_parts)
+                    old_ports_str = ", ".join(map(str, existing.open_ports)) or "none"
+                    new_ports_str = ", ".join(map(str, sorted_ports)) or "none"
+                    existing.open_ports = sorted_ports
+                    evt = self._record_event(
+                        mac=norm_mac,
+                        device_name=existing.display_name,
+                        change_type="PORTS_CHANGED",
+                        old_value=old_ports_str,
+                        new_value=new_ports_str,
+                        description=f"{existing.display_name} ({existing.ip}) ports changed ({diff_summary})",
+                    )
+                    device_changes.append(f"Ports: {diff_summary}")
+                    new_events.append(evt)
+                else:
+                    existing.open_ports = sorted_ports
+
+                if existing.is_dhcp_server != is_dhcp_server:
+                    old_dhcp = "Active DHCP Server" if existing.is_dhcp_server else "No"
+                    new_dhcp = "Active DHCP Server" if is_dhcp_server else "No"
+                    existing.is_dhcp_server = is_dhcp_server
+                    desc = (
+                        f"{existing.display_name} ({existing.ip}) detected as Active DHCP Server"
+                        if is_dhcp_server
+                        else f"{existing.display_name} ({existing.ip}) is no longer an active DHCP Server"
+                    )
+                    device_changes.append(
+                        "Active DHCP Server" if is_dhcp_server else "DHCP Server inactive"
+                    )
+                    evt = self._record_event(
+                        mac=norm_mac,
+                        device_name=existing.display_name,
+                        change_type="DHCP_CHANGED",
+                        old_value=old_dhcp,
+                        new_value=new_dhcp,
+                        description=desc,
+                    )
+                    new_events.append(evt)
+
+                existing.last_seen = ts
+                if device_changes:
+                    existing.last_changed = ts
+                    existing.has_unacknowledged_change = True
+                    existing.last_change_summary = " | ".join(device_changes)
+            elif existing.online:
+                existing.online = False
+                existing.is_dhcp_server = False
+                existing.last_changed = ts
+                existing.has_unacknowledged_change = True
+                existing.last_change_summary = f"Went Offline (last IP: {existing.ip or 'N/A'})"
+                evt = self._record_event(
+                    mac=norm_mac,
+                    device_name=existing.display_name,
+                    change_type="STATUS_CHANGED",
+                    old_value="Online",
+                    new_value="Offline",
+                    description=f"{existing.display_name} [{norm_mac}] went Offline (was at {existing.ip or 'N/A'})",
+                )
+                new_events.append(evt)
+
+            self.save()
+            return new_events
+
     def _record_event(
         self,
         mac: str,
