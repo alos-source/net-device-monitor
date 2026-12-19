@@ -9,6 +9,7 @@ A native Windows 11 desktop application built with Python & `uv` to discover, ca
 - **Windows 11 Fluent Desktop UI**:
   - Collapsible left navigation rail with active accent indicator, elevated surface cards, clickable KPI stat tiles (`Online`, `Saved`, `Offline`, `Alerts`, `DHCP Server`), and calm zebra-striped tables.
   - **System / Light / Dark Mode** with automatic Windows 11 theme detection and native dark titlebar.
+  - **Multilingual UI (`System` / `English` / `Deutsch`)** with automatic Windows 11 display language detection and instant live switching without restart.
   - Per-Monitor V2 High-DPI scaling (`app.manifest` + runtime DPI awareness).
 - **Isolated Network Environments (`Home`, `Lab`, `Office`, `Temporary`)**:
   - Switch live from **Settings** or by clicking the `[Home]` badge in the status bar.
@@ -55,4 +56,4 @@ Preview build actions without modifying files:
 
 ### Automated GitHub Releases
 
-Pushing a version tag (e.g. `git push origin v0.3.0`) triggers [release.yml](.github/workflows/release.yml), which runs the full test suite, builds and smoke-tests `DeviceMonitor.exe` on `windows-latest`, and publishes `DeviceMonitor-v<version>-win64.exe` + `DeviceMonitor-v<version>-win64.exe.sha256` as a GitHub Release with auto-generated release notes.
+Pushing a version tag (e.g. `git push origin v0.4.0`) triggers [release.yml](.github/workflows/release.yml), which runs the full test suite, builds and smoke-tests `DeviceMonitor.exe` on `windows-latest`, and publishes `DeviceMonitor-v<version>-win64.exe` + `DeviceMonitor-v<version>-win64.exe.sha256` as a GitHub Release with auto-generated release notes.
