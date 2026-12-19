@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 import logging
 import os
 from pathlib import Path
+import re
 import subprocess
 import tomllib
 
@@ -133,6 +134,38 @@ def write_build_info(output_path: Path, info: BuildInfo) -> None:
     LOGGER.info("Wrote build metadata to %s", output_path)
 
 
+def normalize_manifest_version(version: str) -> str:
+    """Convert a project version (e.g. '0.4.0' or '1.2.3-rc1') to 4-part Windows manifest format."""
+    core = version.strip().split("-", 1)[0].split("+", 1)[0]
+    parts = [p for p in core.split(".") if p.isdigit()]
+    while len(parts) < 4:
+        parts.append("0")
+    return ".".join(parts[:4])
+
+
+_MANIFEST_VERSION_RE = re.compile(
+    r'(<assemblyIdentity\b[^>]*\bversion=")([^"]+)(")',
+    re.IGNORECASE,
+)
+
+
+def sync_app_manifest_version(manifest_path: Path, version: str) -> bool:
+    """Sync <assemblyIdentity version="..."> in app.manifest to match `version`.
+
+    Returns True if the manifest file was updated, False if already in sync or missing.
+    """
+    if not manifest_path.is_file():
+        return False
+    target_ver = normalize_manifest_version(version)
+    original = manifest_path.read_text(encoding="utf-8")
+    updated, count = _MANIFEST_VERSION_RE.subn(rf"\g<1>{target_ver}\g<3>", original, count=1)
+    if count == 0 or updated == original:
+        return False
+    manifest_path.write_text(updated, encoding="utf-8")
+    LOGGER.info("Synced %s assemblyIdentity version to %s", manifest_path, target_ver)
+    return True
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Generate _build_info.py for Python desktop builds.")
     parser.add_argument(
@@ -154,18 +187,27 @@ def _parse_args() -> argparse.Namespace:
         default=None,
         help="Explicit build number override.",
     )
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        default=None,
+        help="Optional app.manifest path to keep assemblyIdentity version in sync (defaults to <repo-root>/app.manifest).",
+    )
     return parser.parse_args()
 
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     args = _parse_args()
+    repo_root = args.repo_root.resolve()
     info = collect_build_info(
-        repo_root=args.repo_root.resolve(),
+        repo_root=repo_root,
         version_override=args.version,
         build_number_override=args.build_number,
     )
     write_build_info(args.output, info)
+    manifest_path = args.manifest if args.manifest is not None else (repo_root / "app.manifest")
+    sync_app_manifest_version(manifest_path, info.version)
     return 0
 
 

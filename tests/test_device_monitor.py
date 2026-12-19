@@ -647,6 +647,19 @@ Ethernet adapter Ethernet 2:
             self.assertIn("GIT_COMMIT_DISPLAY = ", rendered)
             self.assertIn("BUILD_TIMESTAMP_UTC = ", rendered)
 
+            # Verify app.manifest assemblyIdentity version auto-sync
+            manifest_file = tmp_path / "app.manifest"
+            manifest_file.write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">\n'
+                '  <assemblyIdentity version="0.1.0.0" name="DeviceMonitor.app" />\n'
+                "</assembly>\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(gen_mod.sync_app_manifest_version(manifest_file, "0.4.0"))
+            self.assertIn('version="0.4.0.0"', manifest_file.read_text(encoding="utf-8"))
+            self.assertFalse(gen_mod.sync_app_manifest_version(manifest_file, "0.4.0"))
+
     def test_dark_and_light_theme_switching_and_persistence(self) -> None:
         import tkinter as tk
         from device_monitor.gui import DARK_PALETTE, LIGHT_PALETTE, DeviceMonitorApp
