@@ -1,0 +1,504 @@
+"""Lightweight German/English internationalization (i18n) for Network Device Monitor."""
+
+from __future__ import annotations
+
+import ctypes
+import locale
+import re
+import sys
+from typing import Any
+
+LANGUAGE_MODES: tuple[str, ...] = ("System", "English", "Deutsch")
+
+
+def detect_windows_language() -> str:
+    """Return 'de' if Windows/system UI language is German, otherwise 'en'."""
+    if sys.platform == "win32":
+        try:
+            # Primary language ID is in the low 10 bits; LANG_GERMAN == 0x07
+            lang_id = int(ctypes.windll.kernel32.GetUserDefaultUILanguage())
+            if (lang_id & 0x3FF) == 0x07:
+                return "de"
+            return "en"
+        except Exception:
+            pass
+    try:
+        loc = (locale.getlocale()[0] or "").lower()
+        if loc.startswith("de"):
+            return "de"
+    except Exception:
+        pass
+    return "en"
+
+
+def normalize_language_mode(raw: str) -> str:
+    """Normalize a stored/user language mode to one of ('System', 'English', 'Deutsch')."""
+    low = (raw or "System").strip().lower()
+    mapping = {
+        "system": "System",
+        "auto": "System",
+        "english": "English",
+        "en": "English",
+        "deutsch": "Deutsch",
+        "german": "Deutsch",
+        "de": "Deutsch",
+    }
+    return mapping.get(low, "System")
+
+
+def resolve_language_code(mode: str) -> str:
+    """Resolve a language mode ('System', 'English', 'Deutsch') to 'en' or 'de'."""
+    norm = normalize_language_mode(mode)
+    if norm == "Deutsch":
+        return "de"
+    if norm == "English":
+        return "en"
+    return detect_windows_language()
+
+
+TRANSLATIONS: dict[str, dict[str, str]] = {
+    "en": {
+        "app.title": "Network Device Monitor",
+        # Navigation
+        "nav.devices": "Devices",
+        "nav.history": "History",
+        "nav.settings": "Settings",
+        "nav.about": "About",
+        # Devices view header & toolbar
+        "devices.title": "Network Devices",
+        "devices.temp_badge": "Temporary Session (cleared on close)",
+        "devices.subnet": "Subnet:",
+        "devices.new_device": "＋ New Device",
+        "devices.scan_network": "Scan Network",
+        "devices.scanning": "Scanning...",
+        "devices.clear_alerts": "Clear Alerts",
+        "devices.filter": "Filter:",
+        "devices.filter_saved": "Saved",
+        "devices.filter_online": "Online",
+        "devices.filter_alerts": "Alerts",
+        "devices.columns": "Columns",
+        "devices.show_all_columns": "Show All Columns",
+        "devices.copy_row": "Copy Row",
+        # KPI tiles
+        "kpi.online": "Online",
+        "kpi.saved": "Saved",
+        "kpi.offline": "Offline",
+        "kpi.alerts": "Alerts",
+        "kpi.dhcp": "DHCP Server",
+        "kpi.dhcp_multi": "{count} servers!",
+        # Device table columns
+        "col.status": "Status",
+        "col.saved": "DB",
+        "col.name": "Device Name",
+        "col.location": "Location",
+        "col.mac": "MAC Address",
+        "col.vendor": "Manufacturer",
+        "col.ip": "IP Address",
+        "col.ports": "Open Ports",
+        "col.web": "Web-Management",
+        "col.change": "Latest Change / Seen",
+        # Device table values
+        "val.online": "Online",
+        "val.offline": "Offline",
+        "val.saved": "Saved",
+        "val.discovered": "Discovered",
+        "val.mobile": "Mobile",
+        "val.mobile_loc": "Mobile ({loc})",
+        "val.seen": "Seen: {ts}",
+        "val.never_seen": "Never seen",
+        # Device inspector
+        "inspector.title": "Device Details",
+        "inspector.name": "Device Name:",
+        "inspector.mac": "MAC Address:",
+        "inspector.vendor": "Manufacturer:",
+        "inspector.ip": "IP Address:",
+        "inspector.hostname": "Hostname:",
+        "inspector.dhcp": "DHCP Server:",
+        "inspector.location": "Location:",
+        "inspector.notes": "Notes:",
+        "inspector.copy": "Copy",
+        "inspector.monitor_db": "Monitor in DB",
+        "inspector.mobile": "Personal / Mobile",
+        "inspector.save": "Save",
+        "inspector.rescan": "Rescan",
+        "inspector.rescanning": "Rescanning...",
+        "inspector.clear_alert": "Clear Alert",
+        "inspector.delete": "Delete",
+        "inspector.dhcp_active": "Active DHCP Server",
+        "inspector.dhcp_offline": "Last known DHCP Server (Offline)",
+        "inspector.dhcp_no": "No",
+        # Web & Port Access card
+        "web.title": "Web & Port Access",
+        "web.empty": "Select a device in the table to inspect open ports and launch management interfaces.",
+        "web.offline_notice": "Offline — port and web links unavailable.",
+        "web.last_seen": "Last seen online: {ts}",
+        "web.never_seen_online": "Last seen online: Never seen online",
+        "web.send_wol": "Send Wake-on-LAN ({mac})",
+        "web.last_ports": "Last known open ports: {ports}",
+        "web.no_ports": "No open ports detected in last scan.\nTry opening HTTP/HTTPS directly:",
+        # History view
+        "history.title": "Parameter Change History & Alerts",
+        "history.clear": "Clear History",
+        "history.ack_all": "Acknowledge All Alerts",
+        "history.type": "Type:",
+        "history.showing": "Showing {shown} of {filtered} matching ({total} total)",
+        "hcol.time": "Timestamp",
+        "hcol.type": "Change Type",
+        "hcol.device": "Device Name",
+        "hcol.mac": "MAC Address",
+        "hcol.old": "Previous Value",
+        "hcol.new": "New Value",
+        "hcol.desc": "Details",
+        # Settings view
+        "settings.title": "Settings",
+        "settings.card_scan": "Network Scanning & Ports",
+        "settings.ports_title": "TCP Ports to Scan",
+        "settings.ports_desc": "Comma-separated list of ports checked on each active device",
+        "settings.apply_ports": "Apply Ports",
+        "settings.autoscan_title": "Automatic Background Scan",
+        "settings.autoscan_desc": "Periodically scan the active subnet and alert on device changes",
+        "settings.autoscan_every": "Every",
+        "settings.card_appearance": "Appearance & Network Environment",
+        "settings.env_title": "Network Environment Profile",
+        "settings.env_desc": "Isolated device database, change history, and subnet per network",
+        "settings.env_override_note": " (startup default from DEVICE_MONITOR_ENV)",
+        "settings.cleanup_title": "Cleanup Environment",
+        "settings.cleanup_desc": "Remove all saved and discovered device entries from the active environment",
+        "settings.cleanup_btn": "Cleanup Environment...",
+        "settings.theme_title": "App Theme",
+        "settings.theme_desc": "Follow Windows 11 system theme or force Light / Dark Mode",
+        "settings.lang_title": "Language / Sprache",
+        "settings.lang_desc": "Follow Windows display language or choose English / Deutsch",
+        "settings.card_util": "Notifications & Data Management",
+        "settings.toast_title": "Windows 11 Toast Notifications",
+        "settings.toast_desc": "Show native alerts when devices go online/offline or change IP/ports",
+        "settings.enabled": "Enabled",
+        "settings.test_alert": "Test Alert",
+        "settings.io_title": "Import / Export Devices",
+        "settings.io_desc": "Backup or migrate master device data (MAC, Name, IP, Notes) as CSV or JSON",
+        "settings.export": "Export...",
+        "settings.import": "Import...",
+        # About view
+        "about.title": "About Network Device Monitor",
+        "about.card": "Build & Runtime Traceability",
+        "about.copy_info": "Copy System Info",
+        "about.open_config": "Open Config Folder",
+        "about.open_log": "Open Log Folder",
+        "about.temp_config": "(Temporary — in-memory, cleared on close)",
+        # Status bar & common messages
+        "status.ready": "Ready",
+        "status.ready_ip": "Ready (Local IP: {ip})",
+        "status.ready_env_hint": "Ready (Local IP: {ip}) — Detected '{env}' subnet ({subnet}); click [{active}] to switch.",
+        "status.cancel": "✕ Cancel",
+        "status.copied_build": "Copied build & system info to clipboard.",
+        "status.copied_val": "Copied '{val}' to clipboard.",
+        "status.theme_set": "Theme set to {mode} ({resolved} Mode).",
+        "status.lang_set": "Language set to {mode}.",
+        "status.scan_cancelled": "Network scan cancelled.",
+        "status.cancelling_scan": "Cancelling network scan...",
+        "status.cancelling_rescan": "Cancelling device rescan...",
+        "status.scan_done_changes": "Scan complete: {online} online, {changes} change(s) detected.",
+        "status.scan_done_none": "Scan complete: {online} active devices (no changes).",
+        "status.scan_failed": "Scan failed: {err}",
+        "status.rescanning": "Rescanning {name} ({ip})...",
+        "status.rescan_done": "Rescanned {ip}: {state} (Ports: {ports})",
+        "status.rescan_cancelled": "Rescan cancelled for {ip}.",
+        "status.rescan_failed": "Rescan failed for {ip}: {err}",
+        "status.switched_temp": "Switched to [Temporary] session (starts empty; cleared on close).",
+        "status.switched_env": "Switched to [{env}] environment ({count} device(s)).",
+        "status.saved_device": "Saved device '{name}' [{mac}]",
+        "status.deleted_device": "Deleted device {mac}",
+        "status.ack_all": "All parameter change alerts acknowledged.",
+        "status.cleared_env": "Cleared {count} device(s) from [{env}] environment.",
+        "status.autoscan_skipped": "Auto-scan skipped: '{subnet}' does not match [{env}] ({existing}).",
+        # Validation & Dialogs
+        "err.name_required": "Device Name is required.",
+        "err.mac_invalid": "Enter a valid MAC (e.g. AA:BB:CC:DD:EE:FF).",
+        "err.ip_invalid": "'{ip}' is not a valid IPv4 address.",
+        "err.subnet_invalid": "Invalid IPv4 CIDR (e.g. 192.168.1.0/24).",
+        "err.fix_fields": "Please correct the highlighted form fields.",
+        "err.ports_invalid": "Invalid port(s): {tokens} (must be 1-65535).",
+        "err.ports_empty": "Enter at least one valid TCP port (1-65535).",
+        "dlg.delete_title": "Delete Device",
+        "dlg.delete_msg": "Remove '{name}' ({mac}) from the database?",
+        "dlg.clear_hist_title": "Clear Change History",
+        "dlg.clear_hist_msg": "Clear all entries in the Parameter Change History log?",
+        "dlg.cleanup_title": "Cleanup Environment",
+        "dlg.cleanup_empty": "The '{env}' environment already has no devices.",
+        "dlg.cleanup_confirm": (
+            "Remove all {count} device(s) from the '{env}' environment?\n\n"
+            "Other environments and their device lists will remain unchanged.\n"
+            "This action cannot be undone."
+        ),
+        "dlg.mismatch_title": "Subnet Mismatch",
+        "dlg.mismatch_tip": "\nNote: '{subnet}' matches your saved '{env}' environment.",
+        "dlg.mismatch_msg": (
+            "The target subnet '{subnet}' does not match existing devices in "
+            "'{active}' ({existing}).{tip}\n\n"
+            "• Yes = Switch to [Temporary] and scan there (keeps '{active}' clean)\n"
+            "• No = Scan into '{active}' anyway\n"
+            "• Cancel = Abort scan"
+        ),
+    },
+    "de": {
+        "app.title": "Netzwerk-Gerätemonitor",
+        # Navigation
+        "nav.devices": "Geräte",
+        "nav.history": "Verlauf",
+        "nav.settings": "Einstellungen",
+        "nav.about": "Info",
+        # Devices view header & toolbar
+        "devices.title": "Netzwerkgeräte",
+        "devices.temp_badge": "Temporäre Sitzung (wird beim Schließen geleert)",
+        "devices.subnet": "Subnetz:",
+        "devices.new_device": "＋ Neues Gerät",
+        "devices.scan_network": "Netzwerk scannen",
+        "devices.scanning": "Scanne...",
+        "devices.clear_alerts": "Hinweise löschen",
+        "devices.filter": "Filter:",
+        "devices.filter_saved": "Gespeichert",
+        "devices.filter_online": "Online",
+        "devices.filter_alerts": "Änderungen",
+        "devices.columns": "Spalten",
+        "devices.show_all_columns": "Alle Spalten anzeigen",
+        "devices.copy_row": "Zeile kopieren",
+        # KPI tiles
+        "kpi.online": "Online",
+        "kpi.saved": "Gespeichert",
+        "kpi.offline": "Offline",
+        "kpi.alerts": "Hinweise",
+        "kpi.dhcp": "DHCP-Server",
+        "kpi.dhcp_multi": "{count} Server!",
+        # Device table columns
+        "col.status": "Status",
+        "col.saved": "DB",
+        "col.name": "Gerätename",
+        "col.location": "Standort",
+        "col.mac": "MAC-Adresse",
+        "col.vendor": "Hersteller",
+        "col.ip": "IP-Adresse",
+        "col.ports": "Offene Ports",
+        "col.web": "Web-Verwaltung",
+        "col.change": "Letzte Änderung / Gesehen",
+        # Device table values
+        "val.online": "Online",
+        "val.offline": "Offline",
+        "val.saved": "Gespeichert",
+        "val.discovered": "Erkannt",
+        "val.mobile": "Mobil",
+        "val.mobile_loc": "Mobil ({loc})",
+        "val.seen": "Gesehen: {ts}",
+        "val.never_seen": "Nie gesehen",
+        # Device inspector
+        "inspector.title": "Gerätedetails",
+        "inspector.name": "Gerätename:",
+        "inspector.mac": "MAC-Adresse:",
+        "inspector.vendor": "Hersteller:",
+        "inspector.ip": "IP-Adresse:",
+        "inspector.hostname": "Hostname:",
+        "inspector.dhcp": "DHCP-Server:",
+        "inspector.location": "Standort:",
+        "inspector.notes": "Notizen:",
+        "inspector.copy": "Kopieren",
+        "inspector.monitor_db": "In DB überwachen",
+        "inspector.mobile": "Persönlich / Mobil",
+        "inspector.save": "Speichern",
+        "inspector.rescan": "Neu prüfen",
+        "inspector.rescanning": "Prüfe...",
+        "inspector.clear_alert": "Hinweis löschen",
+        "inspector.delete": "Löschen",
+        "inspector.dhcp_active": "Aktiver DHCP-Server",
+        "inspector.dhcp_offline": "Letzter DHCP-Server (Offline)",
+        "inspector.dhcp_no": "Nein",
+        # Web & Port Access card
+        "web.title": "Web- & Portzugriff",
+        "web.empty": "Wähle ein Gerät in der Tabelle aus, um offene Ports und Verwaltungsoberflächen anzuzeigen.",
+        "web.offline_notice": "Offline — Port- und Web-Links nicht verfügbar.",
+        "web.last_seen": "Zuletzt online gesehen: {ts}",
+        "web.never_seen_online": "Zuletzt online gesehen: Nie online gesehen",
+        "web.send_wol": "Wake-on-LAN senden ({mac})",
+        "web.last_ports": "Zuletzt offene Ports: {ports}",
+        "web.no_ports": "Keine offenen Ports beim letzten Scan gefunden.\nHTTP/HTTPS direkt öffnen:",
+        # History view
+        "history.title": "Änderungsverlauf & Hinweise",
+        "history.clear": "Verlauf leeren",
+        "history.ack_all": "Alle Hinweise bestätigen",
+        "history.type": "Typ:",
+        "history.showing": "{shown} von {filtered} passenden Einträgen ({total} gesamt)",
+        "hcol.time": "Zeitstempel",
+        "hcol.type": "Änderungstyp",
+        "hcol.device": "Gerätename",
+        "hcol.mac": "MAC-Adresse",
+        "hcol.old": "Alter Wert",
+        "hcol.new": "Neuer Wert",
+        "hcol.desc": "Details",
+        # Settings view
+        "settings.title": "Einstellungen",
+        "settings.card_scan": "Netzwerkscan & Ports",
+        "settings.ports_title": "Zu scannende TCP-Ports",
+        "settings.ports_desc": "Kommagetrennte Liste der Ports, die pro aktivem Gerät geprüft werden",
+        "settings.apply_ports": "Ports übernehmen",
+        "settings.autoscan_title": "Automatischer Hintergrund-Scan",
+        "settings.autoscan_desc": "Aktives Subnetz regelmäßig scannen und bei Änderungen benachrichtigen",
+        "settings.autoscan_every": "Alle",
+        "settings.card_appearance": "Darstellung & Netzwerkumgebung",
+        "settings.env_title": "Netzwerkumgebung (Profil)",
+        "settings.env_desc": "Getrennte Gerätedatenbank, Verlauf und Subnetz pro Netzwerk",
+        "settings.env_override_note": " (Startvorgabe via DEVICE_MONITOR_ENV)",
+        "settings.cleanup_title": "Umgebung bereinigen",
+        "settings.cleanup_desc": "Alle gespeicherten und erkannten Geräte aus der aktiven Umgebung entfernen",
+        "settings.cleanup_btn": "Umgebung bereinigen...",
+        "settings.theme_title": "Design / Theme",
+        "settings.theme_desc": "Windows-11-Systemdesign folgen oder Hell / Dunkel erzwingen",
+        "settings.lang_title": "Sprache / Language",
+        "settings.lang_desc": "Windows-Anzeigesprache folgen oder Deutsch / English wählen",
+        "settings.card_util": "Benachrichtigungen & Datenverwaltung",
+        "settings.toast_title": "Windows-11-Benachrichtigungen",
+        "settings.toast_desc": "Native Hinweise anzeigen, wenn Geräte online/offline gehen oder IP/Ports ändern",
+        "settings.enabled": "Aktiviert",
+        "settings.test_alert": "Test-Hinweis",
+        "settings.io_title": "Geräte importieren / exportieren",
+        "settings.io_desc": "Stammdaten (MAC, Name, IP, Standort, Notizen) als CSV oder JSON sichern/übertragen",
+        "settings.export": "Exportieren...",
+        "settings.import": "Importieren...",
+        # About view
+        "about.title": "Über Netzwerk-Gerätemonitor",
+        "about.card": "Build- & Laufzeit-Nachverfolgbarkeit",
+        "about.copy_info": "Systeminfo kopieren",
+        "about.open_config": "Konfigurationsordner öffnen",
+        "about.open_log": "Log-Ordner öffnen",
+        "about.temp_config": "(Temporär — nur im Arbeitsspeicher, wird beim Schließen geleert)",
+        # Status bar & common messages
+        "status.ready": "Bereit",
+        "status.ready_ip": "Bereit (Lokale IP: {ip})",
+        "status.ready_env_hint": "Bereit (Lokale IP: {ip}) — Subnetz von '{env}' ({subnet}) erkannt; auf [{active}] klicken zum Wechseln.",
+        "status.cancel": "✕ Abbrechen",
+        "status.copied_build": "Build- & Systeminfo in die Zwischenablage kopiert.",
+        "status.copied_val": "'{val}' in die Zwischenablage kopiert.",
+        "status.theme_set": "Design auf {mode} ({resolved}) gesetzt.",
+        "status.lang_set": "Sprache auf {mode} umgestellt.",
+        "status.scan_cancelled": "Netzwerkscan abgebrochen.",
+        "status.cancelling_scan": "Netzwerkscan wird abgebrochen...",
+        "status.cancelling_rescan": "Geräteprüfung wird abgebrochen...",
+        "status.scan_done_changes": "Scan abgeschlossen: {online} online, {changes} Änderung(en) erkannt.",
+        "status.scan_done_none": "Scan abgeschlossen: {online} aktive Geräte (keine Änderungen).",
+        "status.scan_failed": "Scan fehlgeschlagen: {err}",
+        "status.rescanning": "Prüfe {name} ({ip})...",
+        "status.rescan_done": "{ip} geprüft: {state} (Ports: {ports})",
+        "status.rescan_cancelled": "Prüfung für {ip} abgebrochen.",
+        "status.rescan_failed": "Prüfung für {ip} fehlgeschlagen: {err}",
+        "status.switched_temp": "In [Temporary]-Sitzung gewechselt (startet leer; wird beim Schließen geleert).",
+        "status.switched_env": "In Umgebung [{env}] gewechselt ({count} Gerät(e)).",
+        "status.saved_device": "Gerät '{name}' [{mac}] gespeichert",
+        "status.deleted_device": "Gerät {mac} gelöscht",
+        "status.ack_all": "Alle Änderungshinweise bestätigt.",
+        "status.cleared_env": "{count} Gerät(e) aus Umgebung [{env}] entfernt.",
+        "status.autoscan_skipped": "Auto-Scan übersprungen: '{subnet}' passt nicht zu [{env}] ({existing}).",
+        # Validation & Dialogs
+        "err.name_required": "Gerätename ist erforderlich.",
+        "err.mac_invalid": "Gültige MAC-Adresse eingeben (z. B. AA:BB:CC:DD:EE:FF).",
+        "err.ip_invalid": "'{ip}' ist keine gültige IPv4-Adresse.",
+        "err.subnet_invalid": "Ungültiges IPv4-CIDR (z. B. 192.168.1.0/24).",
+        "err.fix_fields": "Bitte markierte Formularfelder korrigieren.",
+        "err.ports_invalid": "Ungültige(r) Port(s): {tokens} (1–65535).",
+        "err.ports_empty": "Mindestens einen gültigen TCP-Port (1–65535) eingeben.",
+        "dlg.delete_title": "Gerät löschen",
+        "dlg.delete_msg": "'{name}' ({mac}) aus der Datenbank entfernen?",
+        "dlg.clear_hist_title": "Änderungsverlauf leeren",
+        "dlg.clear_hist_msg": "Alle Einträge im Änderungsverlauf löschen?",
+        "dlg.cleanup_title": "Umgebung bereinigen",
+        "dlg.cleanup_empty": "Die Umgebung '{env}' enthält bereits keine Geräte.",
+        "dlg.cleanup_confirm": (
+            "Alle {count} Gerät(e) aus der Umgebung '{env}' entfernen?\n\n"
+            "Andere Umgebungen und deren Gerätelisten bleiben unverändert.\n"
+            "Diese Aktion kann nicht rückgängig gemacht werden."
+        ),
+        "dlg.mismatch_title": "Abweichendes Subnetz",
+        "dlg.mismatch_tip": "\nHinweis: '{subnet}' entspricht deiner gespeicherten Umgebung '{env}'.",
+        "dlg.mismatch_msg": (
+            "Das Ziel-Subnetz '{subnet}' passt nicht zu den vorhandenen Geräten in "
+            "'{active}' ({existing}).{tip}\n\n"
+            "• Ja = In [Temporary] wechseln und dort scannen ('{active}' bleibt sauber)\n"
+            "• Nein = Trotzdem in '{active}' scannen\n"
+            "• Abbrechen = Scan abbrechen"
+        ),
+    },
+}
+
+
+def tr(key: str, lang: str = "en", **kwargs: Any) -> str:
+    """Translate `key` into `lang` ('en' or 'de') with fallback to English."""
+    catalog = TRANSLATIONS.get(lang) or TRANSLATIONS["en"]
+    template = catalog.get(key) or TRANSLATIONS["en"].get(key) or key
+    if kwargs:
+        try:
+            return template.format(**kwargs)
+        except Exception:
+            return template
+    return template
+
+
+_RE_WENT_OFFLINE = re.compile(r"^Went Offline \(last IP: (.+)\)$")
+_RE_NOW_ONLINE = re.compile(r"^Now Online at (.+)$")
+_RE_NEW_DEVICE = re.compile(r"^New device discovered at (.+?)( \[DHCP Server\])?$")
+_RE_MULTI_DHCP = re.compile(r"^⚠ Multiple DHCP Servers active \((\d+)\)!$")
+
+
+def localize_change_summary(summary: str, lang: str = "en") -> str:
+    """Localize canonical English `last_change_summary` strings for display."""
+    if not summary or lang != "de":
+        return summary
+
+    translated_parts: list[str] = []
+    for raw_part in summary.split(" | "):
+        part = raw_part.strip()
+        if part == "Came Online":
+            translated_parts.append("Wieder online")
+        elif part == "👑 Active DHCP Server":
+            translated_parts.append("👑 Aktiver DHCP-Server")
+        elif part == "DHCP Server inactive":
+            translated_parts.append("DHCP-Server inaktiv")
+        elif (m := _RE_WENT_OFFLINE.match(part)) is not None:
+            ip_val = "k. A." if m.group(1) == "N/A" else m.group(1)
+            translated_parts.append(f"Offline gegangen (letzte IP: {ip_val})")
+        elif (m := _RE_NOW_ONLINE.match(part)) is not None:
+            translated_parts.append(f"Jetzt online unter {m.group(1)}")
+        elif (m := _RE_NEW_DEVICE.match(part)) is not None:
+            dhcp_tag = " [DHCP-Server]" if m.group(2) else ""
+            translated_parts.append(f"Neues Gerät erkannt unter {m.group(1)}{dhcp_tag}")
+        elif (m := _RE_MULTI_DHCP.match(part)) is not None:
+            translated_parts.append(f"⚠ Mehrere DHCP-Server aktiv ({m.group(1)})!")
+        elif part.startswith("Ports: "):
+            ports_part = (
+                part.replace("+opened ", "+geöffnet ")
+                .replace("-closed ", "-geschlossen ")
+            )
+            translated_parts.append(ports_part)
+        else:
+            translated_parts.append(part)
+    return " | ".join(translated_parts)
+
+
+_RE_PINGING = re.compile(r"^Pinging (\d+) addresses in (.+)\.\.\.$")
+_RE_DISCOVERING = re.compile(r"^Discovering devices \((\d+)/(\d+)\)\.\.\.$")
+_RE_SCANNING_PORTS = re.compile(r"^Scanning ports on (.+) \((\d+)/(\d+)\)\.\.\.$")
+_RE_SCAN_COMPLETE = re.compile(r"^Scan complete: (\d+) active devices found\.$")
+
+
+def localize_scan_progress(msg: str, lang: str = "en") -> str:
+    """Localize scanner progress status strings for display in the status bar."""
+    if not msg or lang != "de":
+        return msg
+    if msg == "Reading Windows ARP table & detecting DHCP servers...":
+        return "Lese Windows-ARP-Tabelle & erkenne DHCP-Server..."
+    if msg == "Scan finished (0 devices found).":
+        return "Scan abgeschlossen (0 Geräte gefunden)."
+    if (m := _RE_PINGING.match(msg)) is not None:
+        return f"Pinge {m.group(1)} Adressen in {m.group(2)}..."
+    if (m := _RE_DISCOVERING.match(msg)) is not None:
+        return f"Suche Geräte ({m.group(1)}/{m.group(2)})..."
+    if (m := _RE_SCANNING_PORTS.match(msg)) is not None:
+        return f"Scanne Ports auf {m.group(1)} ({m.group(2)}/{m.group(3)})..."
+    if (m := _RE_SCAN_COMPLETE.match(msg)) is not None:
+        return f"Scan abgeschlossen: {m.group(1)} aktive Geräte gefunden."
+    return msg

@@ -349,6 +349,7 @@ Ethernet adapter Ethernet 2:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_file = Path(tmpdir) / "ui_audit.json"
             db = DeviceDatabase(db_file)
+            db.settings.language = "English"
             root = tk.Tk()
             root.withdraw()
             app = DeviceMonitorApp(root, db)
@@ -709,6 +710,7 @@ Ethernet adapter Ethernet 2:
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)
             db = DeviceDatabase(tmp_path / "loc_test.json")
+            db.settings.language = "English"
 
             # Save fixed device with location and mobile device with flag
             db.upsert_manual_device(
@@ -825,6 +827,7 @@ Ethernet adapter USB Lab NIC:
             lab_path = get_db_path_for_environment("Lab", base_dir=tmp_path)
 
             db_home = DeviceDatabase(home_path)
+            db_home.settings.language = "English"
             db_home.upsert_manual_device(
                 mac="00:11:32:AA:BB:CC", name="Home NAS", ip="192.168.178.50"
             )
@@ -913,6 +916,7 @@ Ethernet adapter USB Lab NIC:
             office_path = get_db_path_for_environment("Office", base_dir=tmp_path)
 
             db_home = DeviceDatabase(home_path)
+            db_home.settings.language = "English"
             db_home.settings.subnet = "192.168.178.0/24"
             db_home.upsert_manual_device(
                 mac="00:11:32:AA:BB:CC", name="Home NAS", ip="192.168.178.50"
@@ -969,6 +973,117 @@ Ethernet adapter USB Lab NIC:
             )
             self.assertFalse(mismatch_temp)
             app._on_close()
+
+    def test_german_and_english_i18n_live_switching_and_persistence(self) -> None:
+        import tkinter as tk
+        from device_monitor.gui import DeviceMonitorApp
+        from device_monitor.i18n import TRANSLATIONS, tr
+
+        # 1. Verify full EN/DE key parity
+        self.assertEqual(set(TRANSLATIONS["en"].keys()), set(TRANSLATIONS["de"].keys()))
+        self.assertEqual(tr("nav.devices", "en"), "Devices")
+        self.assertEqual(tr("nav.devices", "de"), "Geräte")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "i18n_test.json"
+            db = DeviceDatabase(db_path)
+            db.settings.language = "English"
+            db.upsert_manual_device(
+                mac="AA:BB:CC:DD:EE:01",
+                name="Phone",
+                ip="192.168.178.20",
+                is_mobile=True,
+            )
+            db.devices["AA:BB:CC:DD:EE:01"].online = False
+            db.devices["AA:BB:CC:DD:EE:01"].last_seen = "2026-12-18 20:00:00"
+            db.save()
+
+            root = tk.Tk()
+            root.withdraw()
+            app = DeviceMonitorApp(root, db)
+            self.assertEqual(app._lang, "en")
+            self.assertIn("Devices", app._nav_buttons["devices"].cget("text"))
+            self.assertEqual(app.tree.item("AA:BB:CC:DD:EE:01", "values")[3], "Mobile")
+
+            # Live switch to German
+            app.lang_var.set("Deutsch")
+            app._on_language_changed()
+            self.assertEqual(app._lang, "de")
+            self.assertIn("Geräte", app._nav_buttons["devices"].cget("text"))
+            self.assertIn("Einstellungen", app._nav_buttons["settings"].cget("text"))
+            self.assertEqual(app.tree.heading("name", "text"), "Gerätename")
+            self.assertEqual(app.tree.heading("location", "text"), "Standort")
+            self.assertEqual(app.tree.item("AA:BB:CC:DD:EE:01", "values")[3], "Mobil")
+
+            app._render_web_buttons(db.devices["AA:BB:CC:DD:EE:01"], force=True)
+            offline_texts = [
+                w.cget("text")
+                for child in app.web_buttons_container.winfo_children()
+                for w in child.winfo_children()
+                if "text" in w.keys()
+            ]
+            self.assertTrue(
+                any("Zuletzt online gesehen: 2026-12-18 20:00:00" in t for t in offline_texts)
+            )
+
+            # Verify localized DHCP Server states in German
+            dev = db.devices["AA:BB:CC:DD:EE:01"]
+            dev.is_dhcp_server = False
+            app._populate_form(dev)
+            self.assertEqual(app.edit_dhcp_var.get(), "Nein")
+
+            dev.is_dhcp_server = True
+            dev.online = True
+            app._populate_form(dev)
+            self.assertEqual(app.edit_dhcp_var.get(), "Aktiver DHCP-Server")
+
+            dev.online = False
+            app._populate_form(dev)
+            self.assertEqual(app.edit_dhcp_var.get(), "Letzter DHCP-Server (Offline)")
+
+            # Verify localized Web & Port Access fallback text for online device without web URLs
+            dev.online = True
+            dev.open_ports = []
+            app._render_web_buttons(dev)
+            online_texts = [
+                w.cget("text")
+                for w in app.web_buttons_container.winfo_children()
+                if "text" in w.keys()
+            ]
+            self.assertTrue(
+                any("Keine offenen Ports beim letzten Scan gefunden." in t for t in online_texts)
+            )
+
+            # Verify localized "Latest Change / Seen" column summaries in German
+            dev.last_change_summary = "Came Online | Ports: +opened [80], -closed [22]"
+            app._refresh_device_table()
+            self.assertEqual(
+                app.tree.item("AA:BB:CC:DD:EE:01", "values")[9],
+                "Wieder online | Ports: +geöffnet [80], -geschlossen [22]",
+            )
+            dev.last_change_summary = "Went Offline (last IP: 192.168.178.20)"
+            app._refresh_device_table()
+            self.assertEqual(
+                app.tree.item("AA:BB:CC:DD:EE:01", "values")[9],
+                "Offline gegangen (letzte IP: 192.168.178.20)",
+            )
+
+            # Verify localized scan progress status bar messages in German
+            app._update_scan_progress("Scanning ports on 192.168.178.1 (3/12)...", 0.7)
+            self.assertEqual(
+                app.status_var.get(),
+                "Scanne Ports auf 192.168.178.1 (3/12)...",
+            )
+            app._update_scan_progress("Reading Windows ARP table & detecting DHCP servers...", 0.52)
+            self.assertEqual(
+                app.status_var.get(),
+                "Lese Windows-ARP-Tabelle & erkenne DHCP-Server...",
+            )
+            app._on_close()
+
+            # Verify persistence across restart
+            db2 = DeviceDatabase(db_path)
+            self.assertEqual(db2.settings.language, "Deutsch")
 
 
 if __name__ == "__main__":
