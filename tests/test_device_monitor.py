@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ipaddress
+import os
 from pathlib import Path
 import tempfile
 import unittest
+import unittest.mock
 
 from device_monitor.database import DeviceDatabase
 from device_monitor.models import Device, is_valid_mac, normalize_mac, port_to_url
@@ -331,9 +333,11 @@ Ethernet adapter Ethernet 2:
             self.assertIn("8.6.13", sys_text)
 
             logger = configure_logging(info, log_path=log_file)
+            resolved_log = log_file.resolve()
             for handler in list(logger.handlers):
                 handler.flush()
-                if getattr(handler, "baseFilename", "") == str(log_file.resolve()):
+                base_filename = getattr(handler, "baseFilename", "")
+                if base_filename and Path(base_filename).resolve() == resolved_log:
                     handler.close()
                     logger.removeHandler(handler)
 
@@ -634,8 +638,14 @@ Ethernet adapter Ethernet 2:
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)
-            # Non-git directory should cleanly fall back to 'dev' and '-local'
-            info = gen_mod.collect_build_info(repo_root=tmp_path)
+            # Non-git directory without CI build-number env vars should cleanly fall back to 'dev' and '-local'
+            clean_env = {
+                k: v
+                for k, v in os.environ.items()
+                if k not in {"BUILD_NUMBER", "GITHUB_RUN_NUMBER"}
+            }
+            with unittest.mock.patch.dict(os.environ, clean_env, clear=True):
+                info = gen_mod.collect_build_info(repo_root=tmp_path)
             self.assertEqual(info.git_commit, "dev")
             self.assertTrue(info.build_number.endswith("-local"))
             self.assertTrue(info.build_timestamp_utc.endswith("Z"))
