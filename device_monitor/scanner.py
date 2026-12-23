@@ -440,8 +440,29 @@ def detect_dhcp_servers(
     return servers
 
 
-def _ping_host(ip: str, timeout_ms: int = 300) -> bool:
-    """Send a single ICMP echo request to trigger ARP resolution and check reachability."""
+PING_LATENCY_RE = re.compile(
+    r"(?:time|zeit)\s*([=<])\s*(\d+(?:[.,]\d+)?)\s*ms",
+    re.IGNORECASE,
+)
+
+
+def parse_ping_latency_ms(stdout: str) -> float | None:
+    """Extract round-trip latency in ms from Windows ping output (EN/DE)."""
+    match = PING_LATENCY_RE.search(stdout or "")
+    if not match:
+        return None
+    op, raw_val = match.group(1), match.group(2).replace(",", ".")
+    try:
+        val = float(raw_val)
+    except ValueError:
+        return None
+    if op == "<" and val <= 1.0:
+        return 0.5
+    return val
+
+
+def ping_host_with_latency(ip: str, timeout_ms: int = 300) -> tuple[bool, float | None]:
+    """Send a single ICMP echo request and return (is_alive, latency_ms)."""
     try:
         proc = subprocess.run(
             ["ping", "-n", "1", "-w", str(timeout_ms), ip],
@@ -452,9 +473,18 @@ def _ping_host(ip: str, timeout_ms: int = 300) -> bool:
             timeout=2.0,
             creationflags=CREATE_NO_WINDOW,
         )
-        return "TTL=" in proc.stdout.upper()
+        stdout = proc.stdout or ""
+        alive = "TTL=" in stdout.upper()
+        latency = parse_ping_latency_ms(stdout) if alive else None
+        return alive, latency
     except Exception:
-        return False
+        return False, None
+
+
+def _ping_host(ip: str, timeout_ms: int = 300) -> bool:
+    """Send a single ICMP echo request to trigger ARP resolution and check reachability."""
+    alive, _latency = ping_host_with_latency(ip, timeout_ms=timeout_ms)
+    return alive
 
 
 def read_arp_table(
@@ -583,14 +613,22 @@ def scan_network(
     if progress_callback:
         progress_callback(f"Pinging {len(hosts)} addresses in {network}...", 0.05)
 
-    # Step 1: Concurrent ping sweep to populate/refresh ARP cache
+    # Step 1: Concurrent ping sweep to populate/refresh ARP cache & measure latency
     total_hosts = max(1, len(hosts))
     completed_pings = 0
+    ip_to_latency: dict[str, float | None] = {}
     with ThreadPoolExecutor(max_workers=64) as pool:
-        futures = {pool.submit(_ping_host, ip, 300): ip for ip in hosts}
+        futures = {pool.submit(ping_host_with_latency, ip, 300): ip for ip in hosts}
         for fut in as_completed(futures):
             if cancel_check and cancel_check():
                 return []
+            ip_addr = futures[fut]
+            try:
+                alive, latency_ms = fut.result()
+                if alive and latency_ms is not None:
+                    ip_to_latency[ip_addr] = latency_ms
+            except Exception:
+                pass
             completed_pings += 1
             if progress_callback and (completed_pings % 20 == 0 or completed_pings == total_hosts):
                 frac = 0.05 + 0.45 * (completed_pings / total_hosts)
@@ -658,6 +696,7 @@ def scan_network(
             "hostname": hostname,
             "open_ports": open_ports,
             "is_dhcp_server": ip_str in dhcp_servers,
+            "latency_ms": ip_to_latency.get(ip_str),
         }
 
     completed_devs = 0

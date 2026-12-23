@@ -899,6 +899,8 @@ class DeviceDatabase:
                 ip = str(item.get("ip", "")).strip()
                 hostname = str(item.get("hostname", "")).strip()
                 open_ports = sorted({int(p) for p in item.get("open_ports", [])})
+                raw_latency = item.get("latency_ms")
+                latency_ms = float(raw_latency) if raw_latency is not None else None
                 seen_macs.add(mac)
 
                 existing = self.devices.get(mac)
@@ -933,6 +935,7 @@ class DeviceDatabase:
                             open_ports=open_ports,
                             online=True,
                             is_dhcp_server=is_dhcp_server,
+                            latency_ms=latency_ms,
                             first_seen=ts,
                             last_seen=ts,
                             last_changed=ts,
@@ -950,6 +953,7 @@ class DeviceDatabase:
                             open_ports=open_ports,
                             online=True,
                             is_dhcp_server=is_dhcp_server,
+                            latency_ms=latency_ms,
                             first_seen=ts,
                             last_seen=ts,
                             last_changed=ts,
@@ -1073,9 +1077,11 @@ class DeviceDatabase:
                     )
                     new_events.append(evt)
 
-                # 5. Update hostname if resolved
+                # 5. Update hostname & ping latency if resolved
                 if hostname and hostname != existing.hostname:
                     existing.hostname = hostname
+                if "latency_ms" in item:
+                    existing.latency_ms = latency_ms
 
                 existing.last_seen = ts
                 if device_changes:
@@ -1088,6 +1094,7 @@ class DeviceDatabase:
                 if mac not in seen_macs and dev.online:
                     dev.online = False
                     dev.is_dhcp_server = False
+                    dev.latency_ms = None
                     dev.last_changed = ts
                     dev.has_unacknowledged_change = True
                     dev.last_change_summary = f"Went Offline (last IP: {dev.ip or 'N/A'})"
@@ -1133,6 +1140,7 @@ class DeviceDatabase:
         is_online: bool,
         open_ports: list[int],
         is_dhcp_server: bool = False,
+        latency_ms: float | None = None,
     ) -> list[ChangeEvent]:
         """Update only a single rescanned device without touching other devices' timestamps."""
         norm_mac = normalize_mac(mac)
@@ -1221,6 +1229,7 @@ class DeviceDatabase:
                     )
                     new_events.append(evt)
 
+                existing.latency_ms = latency_ms
                 existing.last_seen = ts
                 if device_changes:
                     existing.last_changed = ts
@@ -1229,6 +1238,7 @@ class DeviceDatabase:
             elif existing.online:
                 existing.online = False
                 existing.is_dhcp_server = False
+                existing.latency_ms = None
                 existing.last_changed = ts
                 existing.has_unacknowledged_change = True
                 existing.last_change_summary = f"Went Offline (last IP: {existing.ip or 'N/A'})"

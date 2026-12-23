@@ -835,6 +835,50 @@ class TestGui(unittest.TestCase):
             self.assertIsNone(app._selected_mac)
             app._on_close()
 
+    def test_ping_latency_display_and_quick_ping_callback(self) -> None:
+        import tkinter as tk
+        from device_monitor.gui import DeviceMonitorApp
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db = DeviceDatabase(Path(tmpdir) / "ping_test.json")
+            db.settings.language = "English"
+            db.apply_scan_results(
+                [
+                    {
+                        "mac": "AA:BB:CC:DD:EE:77",
+                        "ip": "192.168.178.10",
+                        "hostname": "nas",
+                        "open_ports": [80],
+                        "latency_ms": 0.5,
+                    }
+                ]
+            )
+            root = tk.Tk()
+            root.withdraw()
+            app = DeviceMonitorApp(root, db)
+            dev = db.devices["AA:BB:CC:DD:EE:77"]
+            app._populate_form(dev)
+            self.assertEqual(app.edit_latency_var.get(), "<1 ms")
+            self.assertEqual(app.edit_latency_label.cget("style"), "CardSuccess.TLabel")
+            # Optional Ping column is hidden by default and holds formatted latency
+            self.assertNotIn("ping", app.tree["displaycolumns"])
+            self.assertEqual(app.tree.item("AA:BB:CC:DD:EE:77", "values")[10], "<1 ms")
+            app._column_vars["ping"].set(True)
+            app._toggle_column_visibility("ping")
+            self.assertIn("ping", app.tree["displaycolumns"])
+
+            # High latency -> Warning style & table row updates live
+            app._on_quick_ping_done("AA:BB:CC:DD:EE:77", "192.168.178.10", True, 85.0)
+            self.assertEqual(app.edit_latency_var.get(), "85 ms")
+            self.assertEqual(app.tree.item("AA:BB:CC:DD:EE:77", "values")[10], "85 ms")
+            self.assertEqual(app.edit_latency_label.cget("style"), "CardWarning.TLabel")
+            self.assertIn("85 ms", app.status_var.get())
+
+            # Timeout -> Muted '—'
+            app._on_quick_ping_done("AA:BB:CC:DD:EE:77", "192.168.178.10", False, None)
+            self.assertEqual(app.edit_latency_var.get(), "—")
+            self.assertEqual(app.edit_latency_label.cget("style"), "CardMuted.TLabel")
+            app._on_close()
 
 
 if __name__ == "__main__":

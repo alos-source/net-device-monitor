@@ -12,7 +12,7 @@ import webbrowser
 from ..database import get_device_environment_sightings
 from ..i18n import localize_change_summary, localize_manufacturer
 from ..models import RDP_PORTS, SSH_PORTS, Device, is_valid_mac, normalize_mac
-from ..scanner import send_wol_magic_packet
+from ..scanner import ping_host_with_latency, send_wol_magic_packet
 from ..vendors import is_randomized_mac
 
 DEVICE_TABLE_COLUMNS: list[tuple[str, str, int]] = [
@@ -26,6 +26,7 @@ DEVICE_TABLE_COLUMNS: list[tuple[str, str, int]] = [
     ("ports", "Open Ports", 115),
     ("web", "Web-Management", 210),
     ("change", "Latest Change / Seen", 190),
+    ("ping", "Ping", 72),
 ]
 
 
@@ -324,7 +325,7 @@ class DevicesViewMixin:
             editor_card, textvariable=self.edit_hostname_var, style="CardMono.TLabel"
         ).grid(row=7, column=1, columnspan=2, sticky=tk.W, pady=(0, 4))
 
-        # DHCP Server
+        # DHCP Server + Ping Latency / Quick Ping
         ttk.Label(editor_card, text=self._t("inspector.dhcp"), style="Card.TLabel").grid(
             row=8, column=0, sticky=tk.W, pady=(0, 4), padx=(0, 8)
         )
@@ -334,28 +335,45 @@ class DevicesViewMixin:
         )
         self.edit_dhcp_label.grid(row=8, column=1, columnspan=2, sticky=tk.W, pady=(0, 4))
 
+        # Ping latency + Quick Ping button (aligned with Copy buttons in col 2)
+        ttk.Label(editor_card, text=self._t("inspector.ping"), style="Card.TLabel").grid(
+            row=9, column=0, sticky=tk.W, pady=(0, 4), padx=(0, 8)
+        )
+        self.edit_latency_var = tk.StringVar(value="—")
+        self.edit_latency_label = ttk.Label(
+            editor_card, textvariable=self.edit_latency_var, style="CardMuted.TLabel"
+        )
+        self.edit_latency_label.grid(row=9, column=1, sticky=tk.W, pady=(0, 4))
+        self.quick_ping_btn = ttk.Button(
+            editor_card,
+            text=self._t("inspector.ping_btn"),
+            width=8,
+            command=self._quick_ping_selected_device,
+        )
+        self.quick_ping_btn.grid(row=9, column=2, padx=(8, 0), pady=(0, 4))
+
         # Location (fixed placement, e.g. Living Room, Server Rack)
         ttk.Label(editor_card, text=self._t("inspector.location"), style="Card.TLabel").grid(
-            row=9, column=0, sticky=tk.W, pady=(0, 4), padx=(0, 8)
+            row=10, column=0, sticky=tk.W, pady=(0, 4), padx=(0, 8)
         )
         self.edit_location_var = tk.StringVar()
         self.location_entry = ttk.Entry(editor_card, textvariable=self.edit_location_var)
         self.location_entry.grid(
-            row=9, column=1, columnspan=2, sticky="ew", pady=(0, 4)
+            row=10, column=1, columnspan=2, sticky="ew", pady=(0, 4)
         )
 
         # Notes
         ttk.Label(editor_card, text=self._t("inspector.notes"), style="Card.TLabel").grid(
-            row=10, column=0, sticky=tk.W, pady=(0, 4), padx=(0, 8)
+            row=11, column=0, sticky=tk.W, pady=(0, 4), padx=(0, 8)
         )
         self.edit_notes_var = tk.StringVar()
         ttk.Entry(editor_card, textvariable=self.edit_notes_var).grid(
-            row=10, column=1, columnspan=2, sticky="ew", pady=(0, 4)
+            row=11, column=1, columnspan=2, sticky="ew", pady=(0, 4)
         )
 
         # Cross-environment sightings (first / last seen per environment)
         ttk.Label(editor_card, text=self._t("inspector.seen_in"), style="Card.TLabel").grid(
-            row=11, column=0, sticky=tk.NW, pady=(0, 6), padx=(0, 8)
+            row=12, column=0, sticky=tk.NW, pady=(0, 6), padx=(0, 8)
         )
         self.edit_seen_in_var = tk.StringVar(value="—")
         ttk.Label(
@@ -363,10 +381,10 @@ class DevicesViewMixin:
             textvariable=self.edit_seen_in_var,
             style="CardMuted.TLabel",
             justify=tk.LEFT,
-        ).grid(row=11, column=1, columnspan=2, sticky=tk.W, pady=(0, 6))
+        ).grid(row=12, column=1, columnspan=2, sticky=tk.W, pady=(0, 6))
 
         flags_row = ttk.Frame(editor_card, style="CardBody.TFrame")
-        flags_row.grid(row=12, column=0, columnspan=3, sticky="ew", pady=(0, 6))
+        flags_row.grid(row=13, column=0, columnspan=3, sticky="ew", pady=(0, 6))
         self.edit_saved_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(
             flags_row,
@@ -385,7 +403,7 @@ class DevicesViewMixin:
 
         # Secondary actions (primary action on this view is Scan Network)
         btn_row1 = ttk.Frame(editor_card, style="CardBody.TFrame")
-        btn_row1.grid(row=13, column=0, columnspan=3, sticky="ew", pady=(0, 4))
+        btn_row1.grid(row=14, column=0, columnspan=3, sticky="ew", pady=(0, 4))
         btn_row1.columnconfigure(0, weight=1)
         btn_row1.columnconfigure(1, weight=1)
 
@@ -406,7 +424,7 @@ class DevicesViewMixin:
         self.rescan_btn.grid(row=0, column=1, sticky="ew", padx=(4, 0))
 
         btn_row2 = ttk.Frame(editor_card, style="CardBody.TFrame")
-        btn_row2.grid(row=14, column=0, columnspan=3, sticky="ew", pady=(0, 2))
+        btn_row2.grid(row=15, column=0, columnspan=3, sticky="ew", pady=(0, 2))
         btn_row2.columnconfigure(0, weight=1)
         btn_row2.columnconfigure(1, weight=1)
 
@@ -643,6 +661,12 @@ class DevicesViewMixin:
             return (not dev.saved, dev.display_name.lower())
         if col == "ports":
             return (-len(dev.open_ports), dev.open_ports)
+        if col == "ping":
+            return (
+                (0, dev.latency_ms)
+                if (dev.online and dev.latency_ms is not None)
+                else (1, float("inf"))
+            )
         return (dev.last_changed or dev.last_seen, dev.mac)
 
 
@@ -744,6 +768,7 @@ class DevicesViewMixin:
                 ports_str,
                 web_str,
                 change_str,
+                self._format_latency_ms(dev.latency_ms if dev.online else None),
             )
             tag = self._row_tag(dev, idx)
             if self.tree.exists(dev.mac):
@@ -868,10 +893,81 @@ class DevicesViewMixin:
             self.edit_dhcp_label.configure(style="Card.TLabel")
         self.edit_location_var.set(dev.location)
         self.edit_notes_var.set(dev.notes)
+        self._update_latency_display(dev.latency_ms if dev.online else None)
         self.edit_seen_in_var.set(self._format_environment_sightings(dev))
         self.edit_saved_var.set(True if dev.saved else True)
         self.edit_mobile_var.set(bool(dev.is_mobile))
         self._sync_location_entry_state()
+
+    @staticmethod
+    def _format_latency_ms(latency_ms: float | None) -> str:
+        if latency_ms is None:
+            return "—"
+        if latency_ms < 1.0:
+            return "<1 ms"
+        if latency_ms.is_integer():
+            return f"{int(latency_ms)} ms"
+        return f"{latency_ms:.1f} ms"
+
+    def _update_latency_display(self, latency_ms: float | None) -> None:
+        if not hasattr(self, "edit_latency_var"):
+            return
+        self.edit_latency_var.set(self._format_latency_ms(latency_ms))
+        if latency_ms is None:
+            self.edit_latency_label.configure(style="CardMuted.TLabel")
+        elif latency_ms < 50.0:
+            self.edit_latency_label.configure(style="CardSuccess.TLabel")
+        else:
+            self.edit_latency_label.configure(style="CardWarning.TLabel")
+
+    def _quick_ping_selected_device(self) -> None:
+        ip = self.edit_ip_var.get().strip()
+        if not ip:
+            return
+        mac = self._selected_mac
+        if hasattr(self, "quick_ping_btn"):
+            self.quick_ping_btn.configure(
+                state=tk.DISABLED, text=self._t("inspector.ping_running")
+            )
+
+        def worker() -> None:
+            alive, latency_ms = ping_host_with_latency(ip, timeout_ms=1000)
+            self._run_on_ui(self._on_quick_ping_done, mac, ip, alive, latency_ms)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_quick_ping_done(
+        self,
+        mac: str | None,
+        ip: str,
+        alive: bool,
+        latency_ms: float | None,
+    ) -> None:
+        if hasattr(self, "quick_ping_btn") and self.quick_ping_btn.winfo_exists():
+            self.quick_ping_btn.configure(
+                state=tk.NORMAL, text=self._t("inspector.ping_btn")
+            )
+        if mac and mac in self.db.devices:
+            dev = self.db.devices[mac]
+            dev.latency_ms = latency_ms if alive else None
+            self._refresh_device_table()
+        if self.edit_ip_var.get().strip() == ip:
+            self._update_latency_display(latency_ms if alive else None)
+        if alive:
+            self.status_var.set(
+                self._t("status.ping_ok", ip=ip, latency=self._format_latency_ms(latency_ms))
+            )
+        else:
+            self.status_var.set(self._t("status.ping_fail", ip=ip))
+
+    def _open_continuous_ping_terminal(self, ip: str) -> None:
+        if not ip:
+            return
+        try:
+            subprocess.Popen(["cmd.exe", "/c", "start", f"Ping {ip}", "ping", "-t", ip])
+            self.status_var.set(self._t("status.ping_terminal", ip=ip))
+        except Exception as exc:
+            self.status_var.set(f"Ping failed for {ip}: {exc}")
 
 
     def _format_environment_sightings(self, dev: Device) -> str:
@@ -1222,6 +1318,12 @@ class DevicesViewMixin:
             )
 
         menu.add_separator()
+        if dev.ip:
+            menu.add_command(
+                label=f"📶  Continuous Ping (ping -t {dev.ip})",
+                command=lambda ip=dev.ip: self._open_continuous_ping_terminal(ip),
+            )
+            menu.add_separator()
         clicked_cell = self._get_clicked_cell(
             self.tree, event, dev.mac, DEVICE_TABLE_COLUMNS
         )
@@ -1306,6 +1408,7 @@ class DevicesViewMixin:
         self.edit_hostname_var.set("—")
         self.edit_dhcp_var.set(self._t("inspector.dhcp_no"))
         self.edit_dhcp_label.configure(style="Card.TLabel")
+        self._update_latency_display(None)
         self.edit_location_var.set("")
         self.edit_notes_var.set("")
         self.edit_seen_in_var.set("—")

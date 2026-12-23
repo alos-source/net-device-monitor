@@ -91,6 +91,7 @@ class Device:
     notes: str = ""
     location: str = ""
     is_mobile: bool = False
+    latency_ms: float | None = None
 
     @property
     def display_name(self) -> str:
@@ -140,6 +141,11 @@ class Device:
             notes=str(data.get("notes", "")),
             location=str(data.get("location", "")),
             is_mobile=bool(data.get("is_mobile", False)),
+            latency_ms=(
+                float(data["latency_ms"])
+                if data.get("latency_ms") is not None
+                else None
+            ),
         )
 
 
@@ -191,7 +197,7 @@ class AppSettings:
     window_geometry: str = "1340x820"
     window_maximized: bool = False
     nav_collapsed: bool = False
-    hidden_columns: list[str] = field(default_factory=list)
+    hidden_columns: list[str] = field(default_factory=lambda: ["ping"])
     history_search_query: str = ""
     history_type_filter: str = "ALL"
     history_sort_col: str = "time"
@@ -227,11 +233,11 @@ class AppSettings:
         except (TypeError, ValueError):
             scan_interval_sec = 300
 
-        raw_hidden = data.get("hidden_columns", [])
+        raw_hidden = data.get("hidden_columns", ["ping"])
         hidden_columns = (
             [str(c) for c in raw_hidden if str(c).strip()]
             if isinstance(raw_hidden, list)
-            else []
+            else ["ping"]
         )
         raw_hist_hidden = data.get("history_hidden_columns", [])
         history_hidden_columns = (

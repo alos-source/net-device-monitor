@@ -59,6 +59,7 @@ from .scanner import (
     detect_dhcp_servers,
     detect_local_ip_and_subnet,
     list_local_ipv4_adapters,
+    ping_host_with_latency,
     scan_device_ports,
     scan_network,
     send_wol_magic_packet,
@@ -893,6 +894,9 @@ class DeviceMonitorApp(
             self.edit_hostname_var.set("—")
             self.edit_dhcp_var.set(self._t("inspector.dhcp_no"))
             self.edit_dhcp_label.configure(style="Card.TLabel")
+            if hasattr(self, "edit_latency_var"):
+                self.edit_latency_var.set("—")
+                self.edit_latency_label.configure(style="CardMuted.TLabel")
             self.edit_location_var.set("")
             self.edit_notes_var.set("")
             self.edit_seen_in_var.set("—")
@@ -1297,7 +1301,7 @@ class DeviceMonitorApp(
 
         def worker() -> None:
             try:
-                alive = _ping_host(ip, timeout_ms=400)
+                alive, latency_ms = ping_host_with_latency(ip, timeout_ms=400)
                 if self._cancel_rescan:
                     self._run_on_ui(self._on_single_rescan_cancelled, ip)
                     return
@@ -1320,6 +1324,7 @@ class DeviceMonitorApp(
                     is_online,
                     open_ports,
                     is_dhcp,
+                    latency_ms,
                 )
             except Exception as exc:
                 self._run_on_ui(self._on_single_rescan_error, ip, str(exc))
@@ -1350,6 +1355,7 @@ class DeviceMonitorApp(
         is_online: bool,
         open_ports: list[int],
         is_dhcp: bool = False,
+        latency_ms: float | None = None,
     ) -> None:
         self._finish_rescan_ui()
         dev = self.db.devices.get(mac)
@@ -1362,6 +1368,7 @@ class DeviceMonitorApp(
             is_online=is_online,
             open_ports=open_ports,
             is_dhcp_server=is_dhcp,
+            latency_ms=latency_ms,
         )
         self._refresh_device_table()
         if events:
@@ -1370,6 +1377,8 @@ class DeviceMonitorApp(
         if updated and self._selected_mac == mac:
             if events:
                 self._populate_form(updated)
+            else:
+                self._update_latency_display(updated.latency_ms if updated.online else None)
             self._render_web_buttons(updated)
         ports_str = ", ".join(map(str, open_ports)) if open_ports else "—"
         self.status_var.set(

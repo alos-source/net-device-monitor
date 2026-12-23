@@ -316,6 +316,27 @@ Ethernet adapter USB Lab NIC:
             "192.168.178.25",
         )
 
+    def test_ping_latency_parsing_en_and_de(self) -> None:
+        from device_monitor.scanner import parse_ping_latency_ms
+
+        self.assertEqual(
+            parse_ping_latency_ms("Reply from 192.168.178.1: bytes=32 time=4ms TTL=64"),
+            4.0,
+        )
+        self.assertEqual(
+            parse_ping_latency_ms("Reply from 192.168.178.1: bytes=32 time<1ms TTL=64"),
+            0.5,
+        )
+        self.assertEqual(
+            parse_ping_latency_ms("Antwort von 192.168.178.1: Bytes=32 Zeit=12ms TTL=64"),
+            12.0,
+        )
+        self.assertEqual(
+            parse_ping_latency_ms("Antwort von 192.168.178.1: Bytes=32 Zeit<1ms TTL=64"),
+            0.5,
+        )
+        self.assertIsNone(parse_ping_latency_ms("Request timed out."))
+        self.assertIsNone(parse_ping_latency_ms("Zeitüberschreitung der Anforderung."))
 
 
 if __name__ == "__main__":
