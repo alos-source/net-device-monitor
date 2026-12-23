@@ -84,8 +84,14 @@ def _load_generated_build_info() -> dict[str, str]:
 
 
 def normalize_environment(raw: str) -> str:
-    """Normalize an environment name to one of ('Home', 'Lab', 'Office')."""
-    return _ENV_ALIASES.get((raw or "").strip().lower(), "Home")
+    """Normalize an environment name, preserving custom user-defined names."""
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return "Home"
+    low = cleaned.lower()
+    if low in _ENV_ALIASES:
+        return _ENV_ALIASES[low]
+    return cleaned
 
 
 def get_app_data_dir() -> Path:

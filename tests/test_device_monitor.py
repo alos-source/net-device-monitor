@@ -1108,6 +1108,215 @@ Ethernet adapter USB Lab NIC:
             db2 = DeviceDatabase(db_path)
             self.assertEqual(db2.settings.language, "Deutsch")
 
+    def test_cross_environment_mac_recognition_on_discovery(self) -> None:
+        from device_monitor.database import get_db_path_for_environment
+        from device_monitor.i18n import localize_change_summary
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base_dir = Path(tmpdir)
+            # Save a roaming device and an unsaved discovered device in Home
+            home_db = DeviceDatabase(get_db_path_for_environment("Home", base_dir=base_dir))
+            home_db.settings.environment = "Home"
+            home_db.upsert_manual_device(
+                mac="AA:BB:CC:DD:EE:10",
+                name="Work Laptop",
+                ip="192.168.178.50",
+                notes="ThinkPad X1",
+                location="Desk",
+                is_mobile=True,
+                saved=True,
+            )
+            home_db.upsert_manual_device(
+                mac="AA:BB:CC:DD:EE:11",
+                name="Unsaved Guest",
+                ip="192.168.178.99",
+                saved=False,
+            )
+            home_db.save()
+
+            # Scan the same MACs in Office
+            office_db = DeviceDatabase(get_db_path_for_environment("Office", base_dir=base_dir))
+            office_db.settings.environment = "Office"
+            office_db.apply_scan_results(
+                [
+                    {
+                        "mac": "AA:BB:CC:DD:EE:10",
+                        "ip": "10.0.0.42",
+                        "hostname": "laptop.office",
+                        "open_ports": [445],
+                    },
+                    {
+                        "mac": "AA:BB:CC:DD:EE:11",
+                        "ip": "10.0.0.43",
+                        "hostname": "",
+                        "open_ports": [],
+                    },
+                ]
+            )
+            laptop = office_db.devices["AA:BB:CC:DD:EE:10"]
+            self.assertEqual(laptop.name, "Work Laptop")
+            self.assertEqual(laptop.notes, "ThinkPad X1")
+            self.assertTrue(laptop.is_mobile)
+            self.assertEqual(laptop.location, "")
+            self.assertFalse(laptop.saved)
+            self.assertEqual(laptop.ip, "10.0.0.42")
+            self.assertEqual(laptop.last_change_summary, "Known from [Home] at 10.0.0.42")
+            self.assertEqual(
+                localize_change_summary(laptop.last_change_summary, "de"),
+                "Bekannt aus [Home] unter 10.0.0.42",
+            )
+
+            # Unsaved device from Home should NOT be carried over
+            guest = office_db.devices["AA:BB:CC:DD:EE:11"]
+            self.assertEqual(guest.name, "")
+            self.assertEqual(guest.last_change_summary, "New device discovered at 10.0.0.43")
+
+            # Also recognized in Temporary mode without modifying Home
+            temp_db = DeviceDatabase(
+                get_db_path_for_environment("Temporary", base_dir=base_dir),
+                temporary=True,
+            )
+            temp_db.apply_scan_results(
+                [
+                    {
+                        "mac": "AA:BB:CC:DD:EE:10",
+                        "ip": "172.16.0.15",
+                        "hostname": "",
+                        "open_ports": [],
+                    }
+                ]
+            )
+            temp_laptop = temp_db.devices["AA:BB:CC:DD:EE:10"]
+            self.assertEqual(temp_laptop.name, "Work Laptop")
+            self.assertTrue(temp_laptop.is_mobile)
+            self.assertEqual(temp_laptop.last_change_summary, "Known from [Home] at 172.16.0.15")
+
+            # Verify cross-environment sightings lookup (first_seen / last_seen per environment)
+            from device_monitor.database import get_device_environment_sightings
+
+            home_db.devices["AA:BB:CC:DD:EE:10"].first_seen = "2026-12-10 08:00:00"
+            home_db.devices["AA:BB:CC:DD:EE:10"].last_seen = "2026-12-22 19:30:00"
+            home_db.save()
+
+            office_db.devices["AA:BB:CC:DD:EE:10"].first_seen = "2026-12-19 09:15:00"
+            office_db.devices["AA:BB:CC:DD:EE:10"].last_seen = "2026-12-22 14:45:00"
+            office_db.save()
+
+            sightings = get_device_environment_sightings(
+                "AA:BB:CC:DD:EE:10",
+                base_dir=base_dir,
+                active_env="Office",
+                active_device=office_db.devices["AA:BB:CC:DD:EE:10"],
+            )
+            by_env = {s["environment"]: s for s in sightings}
+            self.assertEqual(set(by_env.keys()), {"Home", "Office"})
+            self.assertEqual(by_env["Home"]["first_seen"], "2026-12-10 08:00:00")
+            self.assertEqual(by_env["Home"]["last_seen"], "2026-12-22 19:30:00")
+            self.assertEqual(by_env["Office"]["first_seen"], "2026-12-19 09:15:00")
+            self.assertEqual(by_env["Office"]["last_seen"], "2026-12-22 14:45:00")
+
+            # Verify GUI displays formatted multi-environment sightings in Device Details
+            import tkinter as tk
+            from device_monitor.gui import DeviceMonitorApp
+
+            root = tk.Tk()
+            root.withdraw()
+            office_db.settings.language = "English"
+            app = DeviceMonitorApp(root, office_db)
+            app._populate_form(office_db.devices["AA:BB:CC:DD:EE:10"])
+            seen_in_text = app.edit_seen_in_var.get()
+            self.assertIn("Home: 2026-12-10 08:00 → 2026-12-22 19:30", seen_in_text)
+            self.assertIn("Office: 2026-12-19 09:15 → 2026-12-22 14:45", seen_in_text)
+            app._on_close()
+
+    def test_custom_environments_add_rename_delete_and_persistence(self) -> None:
+        from device_monitor.database import (
+            add_environment_profile,
+            delete_environment_profile,
+            find_environment_for_subnet,
+            get_db_path_for_environment,
+            get_device_environment_sightings,
+            list_environment_names,
+            load_active_environment,
+            rename_environment_profile,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base_dir = Path(tmpdir)
+            # 1. Default seeding
+            self.assertEqual(
+                list_environment_names(base_dir, include_temporary=True),
+                ["Home", "Lab", "Office", "Temporary"],
+            )
+
+            # Save a device in Home before renaming
+            home_path = get_db_path_for_environment("Home", base_dir=base_dir)
+            home_db = DeviceDatabase(home_path)
+            home_db.settings.subnet = "192.168.178.0/24"
+            home_db.upsert_manual_device(
+                mac="AA:BB:CC:DD:EE:55",
+                name="NAS",
+                ip="192.168.178.10",
+                saved=True,
+            )
+            home_db.save()
+
+            # 2. Rename Home -> Zuhause (keeps devices.json intact, no data loss)
+            renamed = rename_environment_profile("Home", "Zuhause", base_dir=base_dir)
+            self.assertEqual(renamed["name"], "Zuhause")
+            self.assertEqual(renamed["file"], "devices.json")
+            self.assertEqual(get_db_path_for_environment("Zuhause", base_dir=base_dir), home_path)
+            self.assertEqual(load_active_environment(base_dir=base_dir), "Zuhause")
+            self.assertEqual(
+                find_environment_for_subnet("192.168.178.0/24", base_dir=base_dir),
+                "Zuhause",
+            )
+
+            # 3. Add custom environment "Elternhaus"
+            created = add_environment_profile("Elternhaus", base_dir=base_dir)
+            self.assertEqual(created["file"], "devices_elternhaus.json")
+            self.assertIn("Elternhaus", list_environment_names(base_dir, include_temporary=False))
+
+            eltern_db = DeviceDatabase(get_db_path_for_environment("Elternhaus", base_dir=base_dir))
+            eltern_db.settings.environment = "Elternhaus"
+            eltern_db.apply_scan_results(
+                [{"mac": "AA:BB:CC:DD:EE:55", "ip": "192.168.2.50", "hostname": "", "open_ports": []}]
+            )
+            self.assertEqual(eltern_db.devices["AA:BB:CC:DD:EE:55"].name, "NAS")
+            self.assertEqual(
+                eltern_db.devices["AA:BB:CC:DD:EE:55"].last_change_summary,
+                "Known from [Zuhause] at 192.168.2.50",
+            )
+            sightings = get_device_environment_sightings(
+                "AA:BB:CC:DD:EE:55",
+                base_dir=base_dir,
+                active_env="Elternhaus",
+                active_device=eltern_db.devices["AA:BB:CC:DD:EE:55"],
+            )
+            self.assertEqual({s["environment"] for s in sightings}, {"Zuhause", "Elternhaus"})
+
+            # 4. Reserved/duplicate validation
+            with self.assertRaises(ValueError):
+                add_environment_profile("Temporary", base_dir=base_dir)
+            with self.assertRaises(ValueError):
+                add_environment_profile("zuhause", base_dir=base_dir)
+            with self.assertRaises(ValueError):
+                rename_environment_profile("Temporary", "Other", base_dir=base_dir)
+
+            # 5. Delete custom environment removes DB file and returns fallback
+            eltern_file = get_db_path_for_environment("Elternhaus", base_dir=base_dir)
+            self.assertTrue(eltern_file.is_file())
+            fallback = delete_environment_profile("Elternhaus", base_dir=base_dir)
+            self.assertEqual(fallback, "Zuhause")
+            self.assertFalse(eltern_file.is_file())
+            self.assertNotIn("Elternhaus", list_environment_names(base_dir, include_temporary=True))
+
+            # Cannot delete the last remaining regular environment
+            delete_environment_profile("Lab", base_dir=base_dir)
+            delete_environment_profile("Office", base_dir=base_dir)
+            with self.assertRaises(ValueError):
+                delete_environment_profile("Zuhause", base_dir=base_dir)
+
 
 if __name__ == "__main__":
     unittest.main()

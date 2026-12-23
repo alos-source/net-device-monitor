@@ -127,6 +127,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "inspector.dhcp_active": "Active DHCP Server",
         "inspector.dhcp_offline": "Last known DHCP Server (Offline)",
         "inspector.dhcp_no": "No",
+        "inspector.seen_in": "Seen in:",
         # Web & Port Access card
         "web.title": "Web & Port Access",
         "web.empty": "Select a device in the table to inspect open ports and launch management interfaces.",
@@ -151,6 +152,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "hcol.desc": "Details",
         # Settings view
         "settings.title": "Settings",
+        "settings.card_env": "Network Environment — [{env}]",
+        "settings.card_env_settings": "Environment Settings [{env}] — Scanning & Data",
+        "settings.card_global": "Global App Settings (All Environments)",
         "settings.card_scan": "Network Scanning & Ports",
         "settings.ports_title": "TCP Ports to Scan",
         "settings.ports_desc": "Comma-separated list of ports checked on each active device",
@@ -162,6 +166,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "settings.env_title": "Network Environment Profile",
         "settings.env_desc": "Isolated device database, change history, and subnet per network",
         "settings.env_override_note": " (startup default from DEVICE_MONITOR_ENV)",
+        "settings.env_add": "＋ New",
+        "settings.env_rename": "Rename",
+        "settings.env_delete": "Delete",
         "settings.cleanup_title": "Cleanup Environment",
         "settings.cleanup_desc": "Remove all saved and discovered device entries from the active environment",
         "settings.cleanup_btn": "Cleanup Environment...",
@@ -210,6 +217,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "status.deleted_device": "Deleted device {mac}",
         "status.ack_all": "All parameter change alerts acknowledged.",
         "status.cleared_env": "Cleared {count} device(s) from [{env}] environment.",
+        "status.env_added": "Created and switched to [{env}] environment.",
+        "status.env_renamed": "Renamed environment [{old}] to [{new}].",
+        "status.env_deleted": "Deleted environment [{env}].",
         "status.autoscan_skipped": "Auto-scan skipped: '{subnet}' does not match [{env}] ({existing}).",
         # Validation & Dialogs
         "err.name_required": "Device Name is required.",
@@ -224,6 +234,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "dlg.clear_hist_title": "Clear Change History",
         "dlg.clear_hist_msg": "Clear all entries in the Parameter Change History log?",
         "dlg.cleanup_title": "Cleanup Environment",
+        "dlg.env_add_title": "New Environment",
+        "dlg.env_add_prompt": "Enter a name for the new network environment:",
+        "dlg.env_rename_title": "Rename Environment",
+        "dlg.env_rename_prompt": "Enter a new name for '{env}':",
+        "dlg.env_delete_title": "Delete Environment",
+        "dlg.env_delete_confirm": (
+            "Delete environment '{env}' and its saved device database?\n\n"
+            "This action cannot be undone."
+        ),
         "dlg.cleanup_empty": "The '{env}' environment already has no devices.",
         "dlg.cleanup_confirm": (
             "Remove all {count} device(s) from the '{env}' environment?\n\n"
@@ -310,6 +329,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "inspector.dhcp_active": "Aktiver DHCP-Server",
         "inspector.dhcp_offline": "Letzter DHCP-Server (Offline)",
         "inspector.dhcp_no": "Nein",
+        "inspector.seen_in": "Gesehen in:",
         # Web & Port Access card
         "web.title": "Web- & Portzugriff",
         "web.empty": "Wähle ein Gerät in der Tabelle aus, um offene Ports und Verwaltungsoberflächen anzuzeigen.",
@@ -334,6 +354,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "hcol.desc": "Details",
         # Settings view
         "settings.title": "Einstellungen",
+        "settings.card_env": "Netzwerkumgebung — [{env}]",
+        "settings.card_env_settings": "Umgebungs-Einstellungen [{env}] — Scan & Daten",
+        "settings.card_global": "Globale App-Einstellungen (Alle Umgebungen)",
         "settings.card_scan": "Netzwerkscan & Ports",
         "settings.ports_title": "Zu scannende TCP-Ports",
         "settings.ports_desc": "Kommagetrennte Liste der Ports, die pro aktivem Gerät geprüft werden",
@@ -345,6 +368,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "settings.env_title": "Netzwerkumgebung (Profil)",
         "settings.env_desc": "Getrennte Gerätedatenbank, Verlauf und Subnetz pro Netzwerk",
         "settings.env_override_note": " (Startvorgabe via DEVICE_MONITOR_ENV)",
+        "settings.env_add": "＋ Neu",
+        "settings.env_rename": "Umbenennen",
+        "settings.env_delete": "Löschen",
         "settings.cleanup_title": "Umgebung bereinigen",
         "settings.cleanup_desc": "Alle gespeicherten und erkannten Geräte aus der aktiven Umgebung entfernen",
         "settings.cleanup_btn": "Umgebung bereinigen...",
@@ -393,6 +419,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "status.deleted_device": "Gerät {mac} gelöscht",
         "status.ack_all": "Alle Änderungshinweise bestätigt.",
         "status.cleared_env": "{count} Gerät(e) aus Umgebung [{env}] entfernt.",
+        "status.env_added": "Umgebung [{env}] erstellt und aktiviert.",
+        "status.env_renamed": "Umgebung [{old}] in [{new}] umbenannt.",
+        "status.env_deleted": "Umgebung [{env}] gelöscht.",
         "status.autoscan_skipped": "Auto-Scan übersprungen: '{subnet}' passt nicht zu [{env}] ({existing}).",
         # Validation & Dialogs
         "err.name_required": "Gerätename ist erforderlich.",
@@ -407,6 +436,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "dlg.clear_hist_title": "Änderungsverlauf leeren",
         "dlg.clear_hist_msg": "Alle Einträge im Änderungsverlauf löschen?",
         "dlg.cleanup_title": "Umgebung bereinigen",
+        "dlg.env_add_title": "Neue Umgebung",
+        "dlg.env_add_prompt": "Name für die neue Netzwerkumgebung eingeben:",
+        "dlg.env_rename_title": "Umgebung umbenennen",
+        "dlg.env_rename_prompt": "Neuen Namen für '{env}' eingeben:",
+        "dlg.env_delete_title": "Umgebung löschen",
+        "dlg.env_delete_confirm": (
+            "Umgebung '{env}' und ihre gespeicherte Gerätedatenbank löschen?\n\n"
+            "Diese Aktion kann nicht rückgängig gemacht werden."
+        ),
         "dlg.cleanup_empty": "Die Umgebung '{env}' enthält bereits keine Geräte.",
         "dlg.cleanup_confirm": (
             "Alle {count} Gerät(e) aus der Umgebung '{env}' entfernen?\n\n"
@@ -440,7 +478,8 @@ def tr(key: str, lang: str = "en", **kwargs: Any) -> str:
 
 _RE_WENT_OFFLINE = re.compile(r"^Went Offline \(last IP: (.+)\)$")
 _RE_NOW_ONLINE = re.compile(r"^Now Online at (.+)$")
-_RE_NEW_DEVICE = re.compile(r"^New device discovered at (.+?)( \[DHCP Server\])?$")
+_RE_NEW_DEVICE = re.compile(r"^New device discovered at (.+?)( \[👑 Active DHCP Server\]| \[DHCP Server\])?$")
+_RE_KNOWN_FROM_ENV = re.compile(r"^Known from \[(.+?)\] at (.+?)( \[👑 Active DHCP Server\]| \[DHCP Server\])?$")
 _RE_MULTI_DHCP = re.compile(r"^⚠ Multiple DHCP Servers active \((\d+)\)!$")
 
 
@@ -464,8 +503,13 @@ def localize_change_summary(summary: str, lang: str = "en") -> str:
         elif (m := _RE_NOW_ONLINE.match(part)) is not None:
             translated_parts.append(f"Jetzt online unter {m.group(1)}")
         elif (m := _RE_NEW_DEVICE.match(part)) is not None:
-            dhcp_tag = " [DHCP-Server]" if m.group(2) else ""
+            dhcp_tag = " [👑 Aktiver DHCP-Server]" if m.group(2) else ""
             translated_parts.append(f"Neues Gerät erkannt unter {m.group(1)}{dhcp_tag}")
+        elif (m := _RE_KNOWN_FROM_ENV.match(part)) is not None:
+            dhcp_tag = " [👑 Aktiver DHCP-Server]" if m.group(3) else ""
+            translated_parts.append(
+                f"Bekannt aus [{m.group(1)}] unter {m.group(2)}{dhcp_tag}"
+            )
         elif (m := _RE_MULTI_DHCP.match(part)) is not None:
             translated_parts.append(f"⚠ Mehrere DHCP-Server aktiv ({m.group(1)})!")
         elif part.startswith("Ports: "):

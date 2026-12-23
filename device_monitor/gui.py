@@ -155,9 +155,14 @@ from .build_info import (
 )
 from .database import (
     DeviceDatabase,
+    add_environment_profile,
+    delete_environment_profile,
     find_environment_for_subnet,
     get_db_path_for_environment,
+    get_device_environment_sightings,
+    list_environment_names,
     load_active_environment,
+    rename_environment_profile,
     save_active_environment,
 )
 from .i18n import (
@@ -736,6 +741,7 @@ class DeviceMonitorApp:
         parent: tk.Widget,
         title: str = "",
         padding: int = 16,
+        title_var: tk.StringVar | None = None,
     ) -> tuple[tk.Frame, ttk.Frame]:
         """Create a Windows 11 elevated surface card with a 1px hairline border."""
         pal = self._palette
@@ -750,7 +756,11 @@ class DeviceMonitorApp:
         self._surface_cards.append(outer)
         inner = ttk.Frame(outer, style="CardBody.TFrame", padding=padding)
         inner.pack(fill=tk.BOTH, expand=True)
-        if title:
+        if title_var is not None:
+            ttk.Label(inner, textvariable=title_var, style="CardTitle.TLabel").pack(
+                anchor=tk.W, pady=(0, 10)
+            )
+        elif title:
             ttk.Label(inner, text=title, style="CardTitle.TLabel").pack(
                 anchor=tk.W, pady=(0, 10)
             )
@@ -1417,15 +1427,27 @@ class DeviceMonitorApp:
 
         # Notes
         ttk.Label(editor_card, text=self._t("inspector.notes"), style="Card.TLabel").grid(
-            row=10, column=0, sticky=tk.W, pady=(0, 6), padx=(0, 8)
+            row=10, column=0, sticky=tk.W, pady=(0, 4), padx=(0, 8)
         )
         self.edit_notes_var = tk.StringVar()
         ttk.Entry(editor_card, textvariable=self.edit_notes_var).grid(
-            row=10, column=1, columnspan=2, sticky="ew", pady=(0, 6)
+            row=10, column=1, columnspan=2, sticky="ew", pady=(0, 4)
         )
 
+        # Cross-environment sightings (first / last seen per environment)
+        ttk.Label(editor_card, text=self._t("inspector.seen_in"), style="Card.TLabel").grid(
+            row=11, column=0, sticky=tk.NW, pady=(0, 6), padx=(0, 8)
+        )
+        self.edit_seen_in_var = tk.StringVar(value="—")
+        ttk.Label(
+            editor_card,
+            textvariable=self.edit_seen_in_var,
+            style="CardMuted.TLabel",
+            justify=tk.LEFT,
+        ).grid(row=11, column=1, columnspan=2, sticky=tk.W, pady=(0, 6))
+
         flags_row = ttk.Frame(editor_card, style="CardBody.TFrame")
-        flags_row.grid(row=11, column=0, columnspan=3, sticky="ew", pady=(0, 8))
+        flags_row.grid(row=12, column=0, columnspan=3, sticky="ew", pady=(0, 6))
         self.edit_saved_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(
             flags_row,
@@ -1444,7 +1466,7 @@ class DeviceMonitorApp:
 
         # Secondary actions (primary action on this view is Scan Network)
         btn_row1 = ttk.Frame(editor_card, style="CardBody.TFrame")
-        btn_row1.grid(row=12, column=0, columnspan=3, sticky="ew", pady=(0, 4))
+        btn_row1.grid(row=13, column=0, columnspan=3, sticky="ew", pady=(0, 4))
         btn_row1.columnconfigure(0, weight=1)
         btn_row1.columnconfigure(1, weight=1)
 
@@ -1465,7 +1487,7 @@ class DeviceMonitorApp:
         self.rescan_btn.grid(row=0, column=1, sticky="ew", padx=(4, 0))
 
         btn_row2 = ttk.Frame(editor_card, style="CardBody.TFrame")
-        btn_row2.grid(row=13, column=0, columnspan=3, sticky="ew", pady=(0, 2))
+        btn_row2.grid(row=14, column=0, columnspan=3, sticky="ew", pady=(0, 2))
         btn_row2.columnconfigure(0, weight=1)
         btn_row2.columnconfigure(1, weight=1)
 
@@ -1767,9 +1789,91 @@ class DeviceMonitorApp:
         stack = ttk.Frame(view)
         stack.grid(row=1, column=0, sticky="nw")
 
-        # Card 1: Network Scanning & Ports
+        # Card 1: Active Network Environment (Profile management & cleanup)
+        self._settings_env_card_var = tk.StringVar(
+            value=self._t("settings.card_env", env=self._active_environment)
+        )
+        env_outer, env_card = self._create_surface_card(
+            stack, title_var=self._settings_env_card_var, padding=16
+        )
+        env_outer.pack(fill=tk.X, pady=(0, 12))
+
+        env_row = ttk.Frame(env_card, style="CardBody.TFrame")
+        env_row.pack(fill=tk.X, pady=(0, 10))
+        env_meta = ttk.Frame(env_row, style="CardBody.TFrame")
+        env_meta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 16))
+        ttk.Label(env_meta, text=self._t("settings.env_title"), style="CardBold.TLabel").pack(
+            anchor=tk.W
+        )
+        env_desc = self._t("settings.env_desc")
+        if os.environ.get("DEVICE_MONITOR_ENV", "").strip():
+            env_desc += self._t("settings.env_override_note")
+        ttk.Label(env_meta, text=env_desc, style="CardMuted.TLabel").pack(anchor=tk.W)
+
+        env_controls = ttk.Frame(env_row, style="CardBody.TFrame")
+        env_controls.pack(side=tk.RIGHT)
+
+        self.env_var = tk.StringVar(value=self._active_environment)
+        self.env_combo = ttk.Combobox(
+            env_controls,
+            textvariable=self.env_var,
+            values=list_environment_names(self._env_base_dir, include_temporary=True),
+            width=14,
+            state="readonly",
+        )
+        self.env_combo.pack(side=tk.LEFT, padx=(0, 6))
+        self.env_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_environment_changed())
+
+        ttk.Button(
+            env_controls,
+            text=self._t("settings.env_add"),
+            style="Secondary.TButton",
+            command=self._add_environment_dialog,
+        ).pack(side=tk.LEFT, padx=(0, 4))
+
+        self.env_rename_btn = ttk.Button(
+            env_controls,
+            text=self._t("settings.env_rename"),
+            style="Secondary.TButton",
+            command=self._rename_environment_dialog,
+        )
+        self.env_rename_btn.pack(side=tk.LEFT, padx=(0, 4))
+
+        self.env_delete_btn = ttk.Button(
+            env_controls,
+            text=self._t("settings.env_delete"),
+            style="Secondary.TButton",
+            command=self._delete_environment_dialog,
+        )
+        self.env_delete_btn.pack(side=tk.LEFT)
+
+        ttk.Separator(env_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
+
+        cleanup_row = ttk.Frame(env_card, style="CardBody.TFrame")
+        cleanup_row.pack(fill=tk.X)
+        cleanup_meta = ttk.Frame(cleanup_row, style="CardBody.TFrame")
+        cleanup_meta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 16))
+        ttk.Label(cleanup_meta, text=self._t("settings.cleanup_title"), style="CardBold.TLabel").pack(
+            anchor=tk.W
+        )
+        ttk.Label(
+            cleanup_meta,
+            text=self._t("settings.cleanup_desc"),
+            style="CardMuted.TLabel",
+        ).pack(anchor=tk.W)
+        ttk.Button(
+            cleanup_row,
+            text=self._t("settings.cleanup_btn"),
+            style="Secondary.TButton",
+            command=self._cleanup_current_environment,
+        ).pack(side=tk.RIGHT)
+
+        # Card 2: Environment-Specific Settings (Ports, Auto-Scan, Notifications, Import/Export)
+        self._settings_env_settings_card_var = tk.StringVar(
+            value=self._t("settings.card_env_settings", env=self._active_environment)
+        )
         scan_outer, scan_card = self._create_surface_card(
-            stack, title=self._t("settings.card_scan"), padding=16
+            stack, title_var=self._settings_env_settings_card_var, padding=16
         )
         scan_outer.pack(fill=tk.X, pady=(0, 12))
 
@@ -1810,7 +1914,7 @@ class DeviceMonitorApp:
         ttk.Separator(scan_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(2, 10))
 
         auto_row = ttk.Frame(scan_card, style="CardBody.TFrame")
-        auto_row.pack(fill=tk.X)
+        auto_row.pack(fill=tk.X, pady=(0, 10))
         auto_meta = ttk.Frame(auto_row, style="CardBody.TFrame")
         auto_meta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 16))
         ttk.Label(auto_meta, text=self._t("settings.autoscan_title"), style="CardBold.TLabel").pack(
@@ -1846,59 +1950,43 @@ class DeviceMonitorApp:
         interval_cb.pack(side=tk.LEFT)
         interval_cb.bind("<<ComboboxSelected>>", lambda _e: self._on_settings_changed())
 
-        # Card 2: Appearance & Network Environment
-        env_outer, env_card = self._create_surface_card(
-            stack, title=self._t("settings.card_appearance"), padding=16
-        )
-        env_outer.pack(fill=tk.X, pady=(0, 12))
+        ttk.Separator(scan_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
 
-        env_row = ttk.Frame(env_card, style="CardBody.TFrame")
-        env_row.pack(fill=tk.X, pady=(0, 10))
-        env_meta = ttk.Frame(env_row, style="CardBody.TFrame")
-        env_meta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 16))
-        ttk.Label(env_meta, text=self._t("settings.env_title"), style="CardBold.TLabel").pack(
-            anchor=tk.W
-        )
-        env_desc = self._t("settings.env_desc")
-        if os.environ.get("DEVICE_MONITOR_ENV", "").strip():
-            env_desc += self._t("settings.env_override_note")
-        ttk.Label(env_meta, text=env_desc, style="CardMuted.TLabel").pack(anchor=tk.W)
-
-        self.env_var = tk.StringVar(value=self._active_environment)
-        env_cb = ttk.Combobox(
-            env_row,
-            textvariable=self.env_var,
-            values=list(ENVIRONMENTS),
-            width=12,
-            state="readonly",
-        )
-        env_cb.pack(side=tk.RIGHT)
-        env_cb.bind("<<ComboboxSelected>>", lambda _e: self._on_environment_changed())
-
-        ttk.Separator(env_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
-
-        cleanup_row = ttk.Frame(env_card, style="CardBody.TFrame")
-        cleanup_row.pack(fill=tk.X, pady=(0, 10))
-        cleanup_meta = ttk.Frame(cleanup_row, style="CardBody.TFrame")
-        cleanup_meta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 16))
-        ttk.Label(cleanup_meta, text=self._t("settings.cleanup_title"), style="CardBold.TLabel").pack(
+        io_row = ttk.Frame(scan_card, style="CardBody.TFrame")
+        io_row.pack(fill=tk.X)
+        io_meta = ttk.Frame(io_row, style="CardBody.TFrame")
+        io_meta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 16))
+        ttk.Label(io_meta, text=self._t("settings.io_title"), style="CardBold.TLabel").pack(
             anchor=tk.W
         )
         ttk.Label(
-            cleanup_meta,
-            text=self._t("settings.cleanup_desc"),
+            io_meta,
+            text=self._t("settings.io_desc"),
             style="CardMuted.TLabel",
         ).pack(anchor=tk.W)
+
+        io_btns = ttk.Frame(io_row, style="CardBody.TFrame")
+        io_btns.pack(side=tk.RIGHT)
         ttk.Button(
-            cleanup_row,
-            text=self._t("settings.cleanup_btn"),
+            io_btns,
+            text=self._t("settings.export"),
             style="Secondary.TButton",
-            command=self._cleanup_current_environment,
-        ).pack(side=tk.RIGHT)
+            command=self._export_devices_dialog,
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(
+            io_btns,
+            text=self._t("settings.import"),
+            style="Secondary.TButton",
+            command=self._import_devices_dialog,
+        ).pack(side=tk.LEFT)
 
-        ttk.Separator(env_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
+        # Card 3: Global App Settings (Theme, Language & Notifications — shared across all environments)
+        global_outer, global_card = self._create_surface_card(
+            stack, title=self._t("settings.card_global"), padding=16
+        )
+        global_outer.pack(fill=tk.X)
 
-        theme_row = ttk.Frame(env_card, style="CardBody.TFrame")
+        theme_row = ttk.Frame(global_card, style="CardBody.TFrame")
         theme_row.pack(fill=tk.X, pady=(0, 10))
         theme_meta = ttk.Frame(theme_row, style="CardBody.TFrame")
         theme_meta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 16))
@@ -1922,10 +2010,10 @@ class DeviceMonitorApp:
         theme_cb.pack(side=tk.RIGHT)
         theme_cb.bind("<<ComboboxSelected>>", lambda _e: self._on_theme_changed())
 
-        ttk.Separator(env_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
+        ttk.Separator(global_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
 
-        lang_row = ttk.Frame(env_card, style="CardBody.TFrame")
-        lang_row.pack(fill=tk.X)
+        lang_row = ttk.Frame(global_card, style="CardBody.TFrame")
+        lang_row.pack(fill=tk.X, pady=(0, 10))
         lang_meta = ttk.Frame(lang_row, style="CardBody.TFrame")
         lang_meta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 16))
         ttk.Label(lang_meta, text=self._t("settings.lang_title"), style="CardBold.TLabel").pack(
@@ -1948,14 +2036,10 @@ class DeviceMonitorApp:
         lang_cb.pack(side=tk.RIGHT)
         lang_cb.bind("<<ComboboxSelected>>", lambda _e: self._on_language_changed())
 
-        # Card 3: Notifications & Data Management
-        util_outer, util_card = self._create_surface_card(
-            stack, title=self._t("settings.card_util"), padding=16
-        )
-        util_outer.pack(fill=tk.X)
+        ttk.Separator(global_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
 
-        notif_row = ttk.Frame(util_card, style="CardBody.TFrame")
-        notif_row.pack(fill=tk.X, pady=(0, 10))
+        notif_row = ttk.Frame(global_card, style="CardBody.TFrame")
+        notif_row.pack(fill=tk.X)
         notif_meta = ttk.Frame(notif_row, style="CardBody.TFrame")
         notif_meta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 16))
         ttk.Label(notif_meta, text=self._t("settings.toast_title"), style="CardBold.TLabel").pack(
@@ -1984,35 +2068,7 @@ class DeviceMonitorApp:
             command=self._test_toast,
         ).pack(side=tk.LEFT)
 
-        ttk.Separator(util_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
-
-        io_row = ttk.Frame(util_card, style="CardBody.TFrame")
-        io_row.pack(fill=tk.X)
-        io_meta = ttk.Frame(io_row, style="CardBody.TFrame")
-        io_meta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 16))
-        ttk.Label(io_meta, text=self._t("settings.io_title"), style="CardBold.TLabel").pack(
-            anchor=tk.W
-        )
-        ttk.Label(
-            io_meta,
-            text=self._t("settings.io_desc"),
-            style="CardMuted.TLabel",
-        ).pack(anchor=tk.W)
-
-        io_btns = ttk.Frame(io_row, style="CardBody.TFrame")
-        io_btns.pack(side=tk.RIGHT)
-        ttk.Button(
-            io_btns,
-            text=self._t("settings.export"),
-            style="Secondary.TButton",
-            command=self._export_devices_dialog,
-        ).pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Button(
-            io_btns,
-            text=self._t("settings.import"),
-            style="Secondary.TButton",
-            command=self._import_devices_dialog,
-        ).pack(side=tk.LEFT)
+        self._sync_environment_controls()
 
     # ------------------------------------------------------------------
     # View 4: About & System Info (Traceability)
@@ -2179,7 +2235,7 @@ class DeviceMonitorApp:
 
     def _show_environment_menu(self, event: tk.Event) -> None:
         menu = tk.Menu(self.root, tearoff=0)
-        for env in ENVIRONMENTS:
+        for env in list_environment_names(self._env_base_dir, include_temporary=True):
             prefix = "● " if env == self._active_environment else "   "
             menu.add_command(
                 label=f"{prefix}{env}",
@@ -2187,13 +2243,117 @@ class DeviceMonitorApp:
             )
         menu.tk_popup(event.x_root, event.y_root)
 
+    def _sync_environment_controls(self) -> None:
+        names = list_environment_names(self._env_base_dir, include_temporary=True)
+        regular_count = len(list_environment_names(self._env_base_dir, include_temporary=False))
+        if hasattr(self, "env_combo"):
+            self.env_combo.configure(values=names)
+        if hasattr(self, "env_var"):
+            self.env_var.set(self._active_environment)
+        is_temp = is_temporary_environment(self._active_environment)
+        if hasattr(self, "env_rename_btn"):
+            self.env_rename_btn.configure(state=tk.DISABLED if is_temp else tk.NORMAL)
+        if hasattr(self, "env_delete_btn"):
+            can_delete = (not is_temp) and regular_count > 1
+            self.env_delete_btn.configure(state=tk.NORMAL if can_delete else tk.DISABLED)
+        if hasattr(self, "_settings_env_card_var"):
+            self._settings_env_card_var.set(
+                self._t("settings.card_env", env=self._active_environment)
+            )
+        if hasattr(self, "_settings_env_settings_card_var"):
+            self._settings_env_settings_card_var.set(
+                self._t("settings.card_env_settings", env=self._active_environment)
+            )
+
+    def _add_environment_dialog(self) -> None:
+        if self._is_scanning or self._is_rescanning:
+            self.status_var.set(
+                "Finish or cancel the active scan before switching environments."
+            )
+            return
+        name = simpledialog.askstring(
+            self._t("dlg.env_add_title"),
+            self._t("dlg.env_add_prompt"),
+            parent=self.root,
+        )
+        if name is None:
+            return
+        try:
+            created = add_environment_profile(name, base_dir=self._env_base_dir)
+        except ValueError as exc:
+            messagebox.showwarning(self._t("dlg.env_add_title"), str(exc), parent=self.root)
+            return
+        self._sync_environment_controls()
+        self._switch_environment(created["name"])
+        self.status_var.set(self._t("status.env_added", env=created["name"]))
+
+    def _rename_environment_dialog(self) -> None:
+        if is_temporary_environment(self._active_environment):
+            return
+        old_name = self._active_environment
+        new_name = simpledialog.askstring(
+            self._t("dlg.env_rename_title"),
+            self._t("dlg.env_rename_prompt", env=old_name),
+            initialvalue=old_name,
+            parent=self.root,
+        )
+        if new_name is None or new_name.strip() == old_name:
+            return
+        try:
+            updated = rename_environment_profile(old_name, new_name, base_dir=self._env_base_dir)
+        except ValueError as exc:
+            messagebox.showwarning(self._t("dlg.env_rename_title"), str(exc), parent=self.root)
+            return
+        final_name = updated["name"]
+        self._active_environment = final_name
+        self.db.settings.environment = final_name
+        self.db.save()
+        self.build_info = get_build_info(
+            tk_version=self._tk_version,
+            log_path=Path(self.build_info.log_path),
+            config_path=self.db.db_path,
+            environment=final_name,
+        )
+        self._sync_environment_controls()
+        self._refresh_build_info_display()
+        if self._selected_mac and self._selected_mac in self.db.devices:
+            self.edit_seen_in_var.set(
+                self._format_environment_sightings(self.db.devices[self._selected_mac])
+            )
+        self.status_var.set(self._t("status.env_renamed", old=old_name, new=final_name))
+
+    def _delete_environment_dialog(self) -> None:
+        if self._is_scanning or self._is_rescanning:
+            self.status_var.set(
+                "Finish or cancel the active scan before switching environments."
+            )
+            return
+        target_env = self._active_environment
+        if is_temporary_environment(target_env):
+            return
+        if not messagebox.askyesno(
+            self._t("dlg.env_delete_title"),
+            self._t("dlg.env_delete_confirm", env=target_env),
+            icon="warning",
+            parent=self.root,
+        ):
+            return
+        try:
+            fallback_env = delete_environment_profile(target_env, base_dir=self._env_base_dir)
+        except ValueError as exc:
+            messagebox.showwarning(self._t("dlg.env_delete_title"), str(exc), parent=self.root)
+            return
+        self._switch_environment(fallback_env, save_current=False)
+        self._sync_environment_controls()
+        self.status_var.set(self._t("status.env_deleted", env=target_env))
+
     def _on_environment_changed(self) -> None:
         if self._switching_env:
             return
         selected = normalize_environment(self.env_var.get())
         self._switch_environment(selected)
 
-    def _switch_environment(self, target_env: str) -> None:
+    def _switch_environment(self, target_env: str, save_current: bool = True) -> None:
         selected = normalize_environment(target_env)
         if selected == self._active_environment:
             self.env_var.set(selected)
@@ -2208,8 +2368,10 @@ class DeviceMonitorApp:
         self._switching_env = True
         try:
             # 1. Persist current environment database before switching
-            self._sync_settings_from_ui()
-            self.db.save()
+            toast_enabled = bool(self.toast_var.get()) if hasattr(self, "toast_var") else self.db.settings.toast_notifications
+            if save_current:
+                self._sync_settings_from_ui()
+                self.db.save()
 
             # 2. Switch to target environment database & remember choice
             is_temp = is_temporary_environment(selected)
@@ -2222,9 +2384,10 @@ class DeviceMonitorApp:
             self.db.settings.nav_collapsed = self._nav_collapsed
             self.db.settings.theme_mode = self._theme_mode
             self.db.settings.language = self._language_mode
+            self.db.settings.toast_notifications = toast_enabled
             self.db.save()
             self._active_environment = selected
-            self.env_var.set(selected)
+            self._sync_environment_controls()
 
             # 3. Reload UI state from the new environment's database
             self._apply_db_state_to_ui()
@@ -2317,6 +2480,7 @@ class DeviceMonitorApp:
             self.edit_dhcp_label.configure(style="Card.TLabel")
             self.edit_location_var.set("")
             self.edit_notes_var.set("")
+            self.edit_seen_in_var.set("—")
             self.edit_saved_var.set(True)
             self.edit_mobile_var.set(False)
             self._sync_location_entry_state()
@@ -2380,6 +2544,7 @@ class DeviceMonitorApp:
         self.edit_dhcp_label.configure(style="Card.TLabel")
         self.edit_location_var.set("")
         self.edit_notes_var.set("")
+        self.edit_seen_in_var.set("—")
         self.edit_saved_var.set(True)
         self.edit_mobile_var.set(False)
         self._sync_location_entry_state()
@@ -3010,9 +3175,34 @@ class DeviceMonitorApp:
             self.edit_dhcp_label.configure(style="Card.TLabel")
         self.edit_location_var.set(dev.location)
         self.edit_notes_var.set(dev.notes)
+        self.edit_seen_in_var.set(self._format_environment_sightings(dev))
         self.edit_saved_var.set(True if dev.saved else True)
         self.edit_mobile_var.set(bool(dev.is_mobile))
         self._sync_location_entry_state()
+
+    def _format_environment_sightings(self, dev: Device) -> str:
+        sightings = get_device_environment_sightings(
+            mac=dev.mac,
+            base_dir=self._env_base_dir,
+            active_env=self._active_environment,
+            active_device=dev,
+        )
+        if not sightings:
+            return "—"
+        lines: list[str] = []
+        for entry in sightings:
+            env_name = entry["environment"]
+            first_raw = entry["first_seen"]
+            last_raw = entry["last_seen"]
+            first_short = first_raw[:16] if len(first_raw) >= 16 else first_raw
+            last_short = last_raw[:16] if len(last_raw) >= 16 else last_raw
+            if first_short and last_short and first_short != last_short:
+                lines.append(f"{env_name}: {first_short} → {last_short}")
+            elif last_short or first_short:
+                lines.append(f"{env_name}: {last_short or first_short}")
+            else:
+                lines.append(f"{env_name}: {self._t('val.never_seen')}")
+        return "\n".join(lines)
 
     def _sync_location_entry_state(self) -> None:
         if not hasattr(self, "location_entry"):
@@ -3409,6 +3599,7 @@ class DeviceMonitorApp:
         self.edit_dhcp_label.configure(style="Card.TLabel")
         self.edit_location_var.set("")
         self.edit_notes_var.set("")
+        self.edit_seen_in_var.set("—")
         self.edit_saved_var.set(True)
         self.edit_mobile_var.set(False)
         self._sync_location_entry_state()

@@ -8,6 +8,7 @@ import ipaddress
 import json
 import logging
 from pathlib import Path
+import re
 import shutil
 import threading
 from typing import Any, Iterable
@@ -15,6 +16,7 @@ from typing import Any, Iterable
 from .build_info import (
     APP_DIR,
     ENVIRONMENTS,
+    TEMPORARY_ENVIRONMENT,
     get_app_data_dir,
     is_temporary_environment,
     normalize_environment,
@@ -28,46 +30,230 @@ MAX_HISTORY_ENTRIES = 500
 _logger = logging.getLogger("device_monitor")
 
 
-def get_db_path_for_environment(
-    environment: str, base_dir: Path | None = None
-) -> Path:
-    """Return the JSON database file path for a given environment (Home, Lab, Office)."""
-    env = normalize_environment(environment)
-    directory = Path(base_dir) if base_dir is not None else get_app_data_dir()
-    if env == "Home":
-        return directory / "devices.json"
-    return directory / f"devices_{env.lower()}.json"
+DEFAULT_ENVIRONMENT_PROFILES: tuple[dict[str, str], ...] = (
+    {"id": "home", "name": "Home", "file": "devices.json"},
+    {"id": "lab", "name": "Lab", "file": "devices_lab.json"},
+    {"id": "office", "name": "Office", "file": "devices_office.json"},
+)
 
 
-def load_active_environment(base_dir: Path | None = None) -> str:
-    """Load the last selected environment from profile.json (defaults to 'Home')."""
+def _slugify_env_name(name: str) -> str:
+    """Turn a user-entered environment name into a safe filename slug."""
+    s = (name or "").strip().lower()
+    for src, dst in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        s = s.replace(src, dst)
+    s = re.sub(r"[^a-z0-9]+", "_", s).strip("_")
+    return s or "env"
+
+
+def _read_profile_json(base_dir: Path | None = None) -> dict[str, Any]:
     directory = Path(base_dir) if base_dir is not None else get_app_data_dir()
     profile_path = directory / PROFILE_FILENAME
     if not profile_path.exists():
-        return "Home"
+        return {}
     try:
         raw = json.loads(profile_path.read_text(encoding="utf-8"))
         if isinstance(raw, dict):
-            return normalize_environment(str(raw.get("active_environment", "Home")))
+            return raw
     except Exception as exc:
-        _logger.warning("Corrupt profile file %s (%s); falling back to Home.", profile_path, exc)
-    return "Home"
+        _logger.warning("Corrupt profile file %s (%s); falling back to defaults.", profile_path, exc)
+    return {}
 
 
-def save_active_environment(environment: str, base_dir: Path | None = None) -> None:
-    """Persist the active environment selection to profile.json."""
-    env = normalize_environment(environment)
+def _write_profile_json(data: dict[str, Any], base_dir: Path | None = None) -> None:
     directory = Path(base_dir) if base_dir is not None else get_app_data_dir()
     profile_path = directory / PROFILE_FILENAME
     try:
         directory.mkdir(parents=True, exist_ok=True)
         tmp_path = profile_path.with_suffix(".json.tmp")
-        tmp_path.write_text(
-            json.dumps({"active_environment": env}, indent=2), encoding="utf-8"
-        )
+        tmp_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         tmp_path.replace(profile_path)
     except OSError as exc:
-        _logger.warning("Failed to save active environment to %s: %s", profile_path, exc)
+        _logger.warning("Failed to save profile file %s: %s", profile_path, exc)
+
+
+def load_environment_profiles(base_dir: Path | None = None) -> list[dict[str, str]]:
+    """Return the ordered list of regular environment profiles ({id, name, file})."""
+    raw = _read_profile_json(base_dir)
+    raw_envs = raw.get("environments")
+    if isinstance(raw_envs, list):
+        parsed: list[dict[str, str]] = []
+        seen_names: set[str] = set()
+        for item in raw_envs:
+            if not isinstance(item, dict):
+                continue
+            env_id = str(item.get("id", "")).strip()
+            name = str(item.get("name", "")).strip()
+            filename = str(item.get("file", "")).strip()
+            if not name or is_temporary_environment(name):
+                continue
+            if name.lower() in seen_names:
+                continue
+            if not env_id:
+                env_id = _slugify_env_name(name)
+            if not filename:
+                filename = "devices.json" if env_id == "home" else f"devices_{env_id}.json"
+            seen_names.add(name.lower())
+            parsed.append({"id": env_id, "name": name, "file": filename})
+        if parsed:
+            return parsed
+    return [dict(p) for p in DEFAULT_ENVIRONMENT_PROFILES]
+
+
+def list_environment_names(
+    base_dir: Path | None = None,
+    include_temporary: bool = True,
+) -> list[str]:
+    """Return display names of all configured environments (plus Temporary if requested)."""
+    names = [p["name"] for p in load_environment_profiles(base_dir)]
+    if include_temporary:
+        names.append(TEMPORARY_ENVIRONMENT)
+    return names
+
+
+def add_environment_profile(name: str, base_dir: Path | None = None) -> dict[str, str]:
+    """Create a new regular environment profile and persist it in profile.json."""
+    clean = (name or "").strip()
+    if not clean:
+        raise ValueError("Environment name cannot be empty.")
+    if is_temporary_environment(clean):
+        raise ValueError("'Temporary' is a reserved environment name.")
+    profiles = load_environment_profiles(base_dir)
+    if any(p["name"].lower() == clean.lower() for p in profiles):
+        raise ValueError(f"Environment '{clean}' already exists.")
+
+    existing_ids = {p["id"].lower() for p in profiles}
+    existing_files = {p["file"].lower() for p in profiles}
+    base_slug = _slugify_env_name(clean)
+    env_id = base_slug
+    idx = 2
+    while env_id in existing_ids or f"devices_{env_id}.json" in existing_files:
+        env_id = f"{base_slug}_{idx}"
+        idx += 1
+    filename = f"devices_{env_id}.json"
+
+    new_profile = {"id": env_id, "name": clean, "file": filename}
+    profiles.append(new_profile)
+    raw = _read_profile_json(base_dir)
+    active = str(raw.get("active_environment") or profiles[0]["name"])
+    _write_profile_json({"active_environment": active, "environments": profiles}, base_dir)
+    return new_profile
+
+
+def rename_environment_profile(
+    old_name: str, new_name: str, base_dir: Path | None = None
+) -> dict[str, str]:
+    """Rename a regular environment in profile.json without moving its JSON database file."""
+    old_clean = (old_name or "").strip()
+    new_clean = (new_name or "").strip()
+    if is_temporary_environment(old_clean):
+        raise ValueError("Cannot rename the Temporary environment.")
+    if not new_clean:
+        raise ValueError("Environment name cannot be empty.")
+    if is_temporary_environment(new_clean):
+        raise ValueError("'Temporary' is a reserved environment name.")
+
+    profiles = load_environment_profiles(base_dir)
+    target: dict[str, str] | None = None
+    for p in profiles:
+        if p["name"].lower() == old_clean.lower():
+            target = p
+            break
+    if target is None:
+        raise ValueError(f"Environment '{old_clean}' not found.")
+
+    if target["name"].lower() != new_clean.lower():
+        if any(p["name"].lower() == new_clean.lower() for p in profiles):
+            raise ValueError(f"Environment '{new_clean}' already exists.")
+
+    prev_name = target["name"]
+    target["name"] = new_clean
+
+    raw = _read_profile_json(base_dir)
+    active = str(raw.get("active_environment") or profiles[0]["name"])
+    if active.lower() == prev_name.lower():
+        active = new_clean
+    _write_profile_json({"active_environment": active, "environments": profiles}, base_dir)
+    return dict(target)
+
+
+def delete_environment_profile(name: str, base_dir: Path | None = None) -> str:
+    """Delete a regular environment profile and its database file; returns fallback active name."""
+    clean = (name or "").strip()
+    if is_temporary_environment(clean):
+        raise ValueError("Cannot delete the Temporary environment.")
+    profiles = load_environment_profiles(base_dir)
+    if len(profiles) <= 1:
+        raise ValueError("At least one regular environment must remain.")
+
+    removed: dict[str, str] | None = None
+    remaining: list[dict[str, str]] = []
+    for p in profiles:
+        if p["name"].lower() == clean.lower() and removed is None:
+            removed = p
+        else:
+            remaining.append(p)
+    if removed is None:
+        raise ValueError(f"Environment '{clean}' not found.")
+
+    directory = Path(base_dir) if base_dir is not None else get_app_data_dir()
+    db_file = directory / removed["file"]
+    try:
+        if db_file.is_file():
+            db_file.unlink()
+    except OSError as exc:
+        _logger.warning("Failed to delete environment DB file %s: %s", db_file, exc)
+
+    raw = _read_profile_json(base_dir)
+    active = str(raw.get("active_environment") or remaining[0]["name"])
+    if active.lower() == removed["name"].lower():
+        active = remaining[0]["name"]
+    _write_profile_json({"active_environment": active, "environments": remaining}, base_dir)
+    return active
+
+
+def get_db_path_for_environment(
+    environment: str, base_dir: Path | None = None
+) -> Path:
+    """Return the JSON database file path for a given environment name or id."""
+    env = normalize_environment(environment)
+    directory = Path(base_dir) if base_dir is not None else get_app_data_dir()
+    if is_temporary_environment(env):
+        return directory / "devices_temporary.json"
+    profiles = load_environment_profiles(base_dir)
+    env_low = env.lower()
+    for p in profiles:
+        if p["name"].lower() == env_low or p["id"].lower() == env_low:
+            return directory / p["file"]
+    if env == "Home":
+        return directory / "devices.json"
+    return directory / f"devices_{_slugify_env_name(env)}.json"
+
+
+def load_active_environment(base_dir: Path | None = None) -> str:
+    """Load the last selected environment from profile.json (defaults to first profile)."""
+    profiles = load_environment_profiles(base_dir)
+    raw = _read_profile_json(base_dir)
+    raw_active = str(raw.get("active_environment", "")).strip()
+    if not raw_active:
+        return profiles[0]["name"]
+    if is_temporary_environment(raw_active):
+        return TEMPORARY_ENVIRONMENT
+    norm = normalize_environment(raw_active)
+    for p in profiles:
+        if p["name"].lower() == norm.lower() or p["id"].lower() == norm.lower():
+            return p["name"]
+    return profiles[0]["name"]
+
+
+def save_active_environment(environment: str, base_dir: Path | None = None) -> None:
+    """Persist the active environment selection to profile.json while preserving profiles."""
+    env = normalize_environment(environment)
+    raw = _read_profile_json(base_dir)
+    data: dict[str, Any] = {"active_environment": env}
+    if isinstance(raw.get("environments"), list) and raw["environments"]:
+        data["environments"] = raw["environments"]
+    _write_profile_json(data, base_dir)
 
 
 def find_environment_for_subnet(
@@ -84,9 +270,10 @@ def find_environment_for_subnet(
     except ValueError:
         return None
 
-    excluded = normalize_environment(exclude_env) if exclude_env else ""
-    for env in ENVIRONMENTS:
-        if is_temporary_environment(env) or env == excluded:
+    excluded_low = normalize_environment(exclude_env).lower() if exclude_env else ""
+    for profile in load_environment_profiles(base_dir):
+        env = profile["name"]
+        if env.lower() == excluded_low:
             continue
         db_path = get_db_path_for_environment(env, base_dir=base_dir)
         if not db_path.is_file():
@@ -102,6 +289,135 @@ def find_environment_for_subnet(
         except Exception:
             continue
     return None
+
+
+def load_known_devices_from_other_environments(
+    base_dir: Path | None = None,
+    exclude_env: str = "",
+    exclude_path: Path | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Read saved device identities (name, notes, is_mobile) from other environments.
+
+    Used on discovery to recognize roaming/known MACs across environments without
+    modifying other environment files or leaking environment-specific IPs/locations.
+    """
+    excluded_low = normalize_environment(exclude_env).lower() if exclude_env else ""
+    excluded_resolved = exclude_path.resolve() if exclude_path is not None else None
+    known: dict[str, dict[str, Any]] = {}
+
+    for profile in load_environment_profiles(base_dir):
+        env = profile["name"]
+        if env.lower() == excluded_low:
+            continue
+        env_path = get_db_path_for_environment(env, base_dir=base_dir)
+        if excluded_resolved is not None and env_path.resolve() == excluded_resolved:
+            continue
+        if not env_path.is_file():
+            continue
+        try:
+            raw = json.loads(env_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        raw_devices = raw.get("devices") if isinstance(raw, dict) else None
+        if not isinstance(raw_devices, dict):
+            continue
+        for mac_key, dev_dict in raw_devices.items():
+            if not isinstance(dev_dict, dict):
+                continue
+            if not bool(dev_dict.get("saved", False)):
+                continue
+            name = str(dev_dict.get("name", "")).strip()
+            notes = str(dev_dict.get("notes", "")).strip()
+            is_mobile = bool(dev_dict.get("is_mobile", False))
+            if not (name or notes or is_mobile):
+                continue
+            mac_raw = str(dev_dict.get("mac") or mac_key)
+            if not is_valid_mac(mac_raw):
+                continue
+            mac = normalize_mac(mac_raw)
+            prev = known.get(mac)
+            if prev is None or (not prev["name"] and name) or (not prev["is_mobile"] and is_mobile):
+                known[mac] = {
+                    "name": name,
+                    "notes": notes,
+                    "is_mobile": is_mobile,
+                    "source_env": env,
+                }
+    return known
+
+
+def get_device_environment_sightings(
+    mac: str,
+    base_dir: Path | None = None,
+    active_env: str = "",
+    active_device: Device | None = None,
+) -> list[dict[str, str]]:
+    """Return first_seen / last_seen sightings for `mac` across all environments.
+
+    Uses live in-memory timestamps for `active_env` when `active_device` is provided,
+    and reads the other regular environment JSON files read-only.
+    """
+    if not is_valid_mac(mac):
+        return []
+    target_mac = normalize_mac(mac)
+    active_norm = normalize_environment(active_env) if active_env else ""
+    active_low = active_norm.lower()
+    sightings: list[dict[str, str]] = []
+
+    for profile in load_environment_profiles(base_dir):
+        env = profile["name"]
+        if env.lower() == active_low and active_device is not None:
+            sightings.append(
+                {
+                    "environment": env,
+                    "first_seen": (active_device.first_seen or "").strip(),
+                    "last_seen": (active_device.last_seen or "").strip(),
+                    "ip": (active_device.ip or "").strip(),
+                }
+            )
+            continue
+
+        env_path = get_db_path_for_environment(env, base_dir=base_dir)
+        if not env_path.is_file():
+            continue
+        try:
+            raw = json.loads(env_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        raw_devices = raw.get("devices") if isinstance(raw, dict) else None
+        if not isinstance(raw_devices, dict):
+            continue
+        matched: dict[str, Any] | None = None
+        if target_mac in raw_devices and isinstance(raw_devices[target_mac], dict):
+            matched = raw_devices[target_mac]
+        else:
+            for k, v in raw_devices.items():
+                if isinstance(v, dict):
+                    candidate = str(v.get("mac") or k)
+                    if is_valid_mac(candidate) and normalize_mac(candidate) == target_mac:
+                        matched = v
+                        break
+        if matched is not None:
+            sightings.append(
+                {
+                    "environment": env,
+                    "first_seen": str(matched.get("first_seen", "")).strip(),
+                    "last_seen": str(matched.get("last_seen", "")).strip(),
+                    "ip": str(matched.get("ip", "")).strip(),
+                }
+            )
+
+    if is_temporary_environment(active_norm) and active_device is not None:
+        sightings.append(
+            {
+                "environment": TEMPORARY_ENVIRONMENT,
+                "first_seen": (active_device.first_seen or "").strip(),
+                "last_seen": (active_device.last_seen or "").strip(),
+                "ip": (active_device.ip or "").strip(),
+            }
+        )
+
+    return sightings
 
 
 class DeviceDatabase:
@@ -550,6 +866,7 @@ class DeviceDatabase:
             ts = now_iso()
             new_events: list[ChangeEvent] = []
             seen_macs: set[str] = set()
+            known_other_envs: dict[str, dict[str, Any]] | None = None
 
             for item in discovered:
                 mac = normalize_mac(item["mac"])
@@ -567,32 +884,66 @@ class DeviceDatabase:
                 )
 
                 if existing is None:
-                    # Brand-new device discovered on the network
+                    # Brand-new device in this environment — check if MAC is saved in another environment
+                    if known_other_envs is None:
+                        known_other_envs = load_known_devices_from_other_environments(
+                            base_dir=self.db_path.parent,
+                            exclude_env="" if self.temporary else self.settings.environment,
+                            exclude_path=None if self.temporary else self.db_path,
+                        )
+                    known_match = known_other_envs.get(mac)
                     dhcp_suffix = " [👑 Active DHCP Server]" if is_dhcp_server else ""
-                    dev = Device(
-                        mac=mac,
-                        name="",
-                        saved=False,
-                        ip=ip,
-                        hostname=hostname,
-                        open_ports=open_ports,
-                        online=True,
-                        is_dhcp_server=is_dhcp_server,
-                        first_seen=ts,
-                        last_seen=ts,
-                        last_changed=ts,
-                        has_unacknowledged_change=True,
-                        last_change_summary=f"New device discovered at {ip}{dhcp_suffix}",
-                    )
+                    if known_match is not None:
+                        source_env = str(known_match["source_env"])
+                        summary = f"Known from [{source_env}] at {ip}{dhcp_suffix}"
+                        dev = Device(
+                            mac=mac,
+                            name=str(known_match["name"]),
+                            saved=False,
+                            ip=ip,
+                            hostname=hostname,
+                            notes=str(known_match["notes"]),
+                            is_mobile=bool(known_match["is_mobile"]),
+                            open_ports=open_ports,
+                            online=True,
+                            is_dhcp_server=is_dhcp_server,
+                            first_seen=ts,
+                            last_seen=ts,
+                            last_changed=ts,
+                            has_unacknowledged_change=True,
+                            last_change_summary=summary,
+                        )
+                    else:
+                        summary = f"New device discovered at {ip}{dhcp_suffix}"
+                        dev = Device(
+                            mac=mac,
+                            name="",
+                            saved=False,
+                            ip=ip,
+                            hostname=hostname,
+                            open_ports=open_ports,
+                            online=True,
+                            is_dhcp_server=is_dhcp_server,
+                            first_seen=ts,
+                            last_seen=ts,
+                            last_changed=ts,
+                            has_unacknowledged_change=True,
+                            last_change_summary=summary,
+                        )
                     self.devices[mac] = dev
                     ports_str = ", ".join(map(str, open_ports)) if open_ports else "none"
+                    known_note = (
+                        f" (known from {known_match['source_env']})"
+                        if known_match is not None
+                        else ""
+                    )
                     evt = self._record_event(
                         mac=mac,
                         device_name=dev.display_name,
                         change_type="NEW_DEVICE",
                         old_value="Not seen",
                         new_value=f"IP {ip} (Ports: {ports_str}){dhcp_suffix}",
-                        description=f"New device {dev.display_name} [{mac}] found at {ip} (Open ports: {ports_str}){dhcp_suffix}",
+                        description=f"New device {dev.display_name} [{mac}] found at {ip}{known_note} (Open ports: {ports_str}){dhcp_suffix}",
                     )
                     new_events.append(evt)
                     continue
