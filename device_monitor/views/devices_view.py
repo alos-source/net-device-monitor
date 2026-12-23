@@ -1274,7 +1274,7 @@ class DevicesViewMixin:
         menu.add_separator()
         if dev.saved and not dev.online:
             menu.add_command(
-                label=f"⚡  Send Wake-on-LAN (WoL) Magic Packet ({dev.mac})",
+                label=self._t("ctx.wol", mac=dev.mac),
                 command=lambda d=dev: self._send_wol_to_device(d),
             )
             if urls or dev.ip:
@@ -1282,12 +1282,12 @@ class DevicesViewMixin:
         if urls:
             for port, url in urls:
                 if port in RDP_PORTS or url.startswith("rdp://"):
-                    item_label = f"🖥  Open RDP Client ({dev.ip}:{port})"
+                    item_label = self._t("ctx.rdp", ip=dev.ip, port=port)
                 elif port in SSH_PORTS or url.startswith("ssh://"):
-                    item_label = f"💻  Open SSH Terminal ({dev.ip}:{port})"
+                    item_label = self._t("ctx.ssh", ip=dev.ip, port=port)
                 else:
                     icon = "🔒" if url.startswith("https://") else "🌐"
-                    item_label = f"{icon}  Open {url}  (Port {port})"
+                    item_label = self._t("ctx.open_url", icon=icon, url=url, port=port)
                 menu.add_command(
                     label=item_label,
                     command=lambda ip=dev.ip, p=port, u=url: self._open_port_action(
@@ -1302,25 +1302,25 @@ class DevicesViewMixin:
             if len(web_only) > 1:
                 menu.add_separator()
                 menu.add_command(
-                    label=f"🚀  Open All {len(web_only)} Web Ports in Browser",
+                    label=self._t("ctx.open_all_web", count=len(web_only)),
                     command=lambda u_list=web_only: [
                         webbrowser.open(u) for _, u in u_list
                     ],
                 )
         elif dev.ip:
             menu.add_command(
-                label=f"🌐  Open http://{dev.ip}",
+                label=self._t("ctx.open_http", ip=dev.ip),
                 command=lambda ip=dev.ip: webbrowser.open(f"http://{ip}"),
             )
             menu.add_command(
-                label=f"🔒  Open https://{dev.ip}",
+                label=self._t("ctx.open_https", ip=dev.ip),
                 command=lambda ip=dev.ip: webbrowser.open(f"https://{ip}"),
             )
 
         menu.add_separator()
         if dev.ip:
             menu.add_command(
-                label=f"📶  Continuous Ping (ping -t {dev.ip})",
+                label=self._t("ctx.ping_t", ip=dev.ip),
                 command=lambda ip=dev.ip: self._open_continuous_ping_terminal(ip),
             )
             menu.add_separator()
@@ -1331,11 +1331,11 @@ class DevicesViewMixin:
             col_label, cell_val = clicked_cell
             preview = cell_val if len(cell_val) <= 36 else f"{cell_val[:33]}..."
             menu.add_command(
-                label=f"📋  Copy {col_label} ({preview})",
+                label=self._t("ctx.copy_cell", col=col_label, preview=preview),
                 command=lambda v=cell_val: self._copy_to_clipboard(v),
             )
         menu.add_command(
-            label="📋  Copy Row (Tab-Separated)",
+            label=self._t("ctx.copy_row"),
             command=lambda m=dev.mac: self._copy_tree_rows(
                 self.tree,
                 DEVICE_TABLE_COLUMNS,
@@ -1346,15 +1346,15 @@ class DevicesViewMixin:
         )
         if dev.ip:
             menu.add_command(
-                label=f"📋  Copy IP Address ({dev.ip})",
+                label=self._t("ctx.copy_ip", ip=dev.ip),
                 command=lambda ip=dev.ip: self._copy_to_clipboard(ip),
             )
         menu.add_command(
-            label=f"📋  Copy MAC Address ({dev.mac})",
+            label=self._t("ctx.copy_mac", mac=dev.mac),
             command=lambda m=dev.mac: self._copy_to_clipboard(m),
         )
         menu.add_command(
-            label="📋  Copy All Visible Rows (with Headers)",
+            label=self._t("ctx.copy_all"),
             command=lambda: self._copy_all_visible_rows(self.tree, "devices"),
         )
         menu.tk_popup(event.x_root, event.y_root)

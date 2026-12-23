@@ -539,8 +539,8 @@ class SettingsViewMixin:
     def _export_devices_dialog(self) -> None:
         if not self.db.devices:
             messagebox.showinfo(
-                "No Devices",
-                "There are currently no devices to export.",
+                self._t("dlg.export_empty_title"),
+                self._t("dlg.export_empty_msg"),
                 parent=self.root,
             )
             return
@@ -550,11 +550,8 @@ class SettingsViewMixin:
         saved_only = False
         if has_saved and has_unsaved:
             ans = messagebox.askyesnocancel(
-                "Export Scope",
-                "Export ONLY devices marked as Saved in Database?\n\n"
-                "• Yes = Export only Saved devices\n"
-                "• No = Export all devices (Saved + Discovered)\n"
-                "• Cancel = Abort export",
+                self._t("dlg.export_scope_title"),
+                self._t("dlg.export_scope_msg"),
                 parent=self.root,
             )
             if ans is None:
@@ -567,13 +564,13 @@ class SettingsViewMixin:
         env_slug = _slugify_env_name(self._active_environment)
         file_path = filedialog.asksaveasfilename(
             parent=self.root,
-            title=f"Export Device Data ({self._active_environment})",
+            title=self._t("dlg.export_title", env=self._active_environment),
             initialdir=initial_dir,
             defaultextension=".csv",
             initialfile=f"devices_{env_slug}_export.csv",
             filetypes=[
-                ("CSV File (*.csv)", "*.csv"),
-                ("JSON File (*.json)", "*.json"),
+                ("CSV (*.csv)", "*.csv"),
+                ("JSON (*.json)", "*.json"),
             ],
         )
         if not file_path:
@@ -584,16 +581,16 @@ class SettingsViewMixin:
 
         try:
             count = self.db.export_basic_devices(file_path, saved_only=saved_only)
-            self.status_var.set(f"📤 Exported {count} device(s) to {file_path}")
+            self.status_var.set(self._t("status.exported", count=count, path=file_path))
             messagebox.showinfo(
-                "Export Successful",
-                f"Exported {count} device(s) to:\n{file_path}",
+                self._t("dlg.export_ok_title"),
+                self._t("dlg.export_ok_msg", count=count, path=file_path),
                 parent=self.root,
             )
         except Exception as exc:
             messagebox.showerror(
-                "Export Error",
-                f"Failed to export devices:\n{exc}",
+                self._t("dlg.export_err_title"),
+                self._t("dlg.export_err_msg", err=exc),
                 parent=self.root,
             )
 
@@ -604,13 +601,13 @@ class SettingsViewMixin:
             initial_dir = None
         file_path = filedialog.askopenfilename(
             parent=self.root,
-            title="Import Basic Device Data",
+            title=self._t("dlg.import_title", env=self._active_environment),
             initialdir=initial_dir,
             filetypes=[
-                ("Supported Files (*.csv;*.json)", "*.csv *.json"),
-                ("CSV File (*.csv)", "*.csv"),
-                ("JSON File (*.json)", "*.json"),
-                ("All Files (*.*)", "*.*"),
+                ("CSV / JSON (*.csv;*.json)", "*.csv *.json"),
+                ("CSV (*.csv)", "*.csv"),
+                ("JSON (*.json)", "*.json"),
+                ("*.*", "*.*"),
             ],
         )
         if not file_path:
@@ -628,19 +625,17 @@ class SettingsViewMixin:
                 self._populate_form(dev)
                 self._render_web_buttons(dev)
             self.status_var.set(
-                f"📥 Imported devices: {added} added, {updated} updated."
+                self._t("status.imported", added=added, updated=updated)
             )
             messagebox.showinfo(
-                "Import Complete",
-                f"Successfully imported device data:\n\n"
-                f"• Added: {added} new device(s)\n"
-                f"• Updated: {updated} existing device(s)",
+                self._t("dlg.import_ok_title"),
+                self._t("dlg.import_ok_msg", added=added, updated=updated),
                 parent=self.root,
             )
         except Exception as exc:
             messagebox.showerror(
-                "Import Error",
-                f"Failed to import devices from {file_path}:\n{exc}",
+                self._t("dlg.import_err_title"),
+                self._t("dlg.import_err_msg", path=file_path, err=exc),
                 parent=self.root,
             )
 

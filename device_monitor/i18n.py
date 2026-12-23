@@ -284,6 +284,44 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "• No = Scan into '{active}' anyway\n"
             "• Cancel = Abort scan"
         ),
+        "dlg.export_empty_title": "No Devices",
+        "dlg.export_empty_msg": "There are currently no devices to export.",
+        "dlg.export_scope_title": "Export Scope",
+        "dlg.export_scope_msg": (
+            "Export ONLY devices marked as Saved in Database?\n\n"
+            "• Yes = Export only Saved devices\n"
+            "• No = Export all devices (Saved + Discovered)\n"
+            "• Cancel = Abort export"
+        ),
+        "dlg.export_title": "Export Device Data ({env})",
+        "dlg.export_ok_title": "Export Successful",
+        "dlg.export_ok_msg": "Exported {count} device(s) to:\n{path}",
+        "dlg.export_err_title": "Export Error",
+        "dlg.export_err_msg": "Failed to export devices:\n{err}",
+        "dlg.import_title": "Import Device Data ({env})",
+        "dlg.import_ok_title": "Import Complete",
+        "dlg.import_ok_msg": (
+            "Successfully imported device data:\n\n"
+            "• Added: {added} new device(s)\n"
+            "• Updated: {updated} existing device(s)"
+        ),
+        "dlg.import_err_title": "Import Error",
+        "dlg.import_err_msg": "Failed to import devices from {path}:\n{err}",
+        "status.exported": "Exported {count} device(s) to {path}",
+        "status.imported": "Imported devices: {added} added, {updated} updated.",
+        "ctx.wol": "⚡  Send Wake-on-LAN ({mac})",
+        "ctx.rdp": "🖥  Open RDP Client ({ip}:{port})",
+        "ctx.ssh": "💻  Open SSH Terminal ({ip}:{port})",
+        "ctx.open_url": "{icon}  Open {url}  (Port {port})",
+        "ctx.open_all_web": "🚀  Open All {count} Web Ports in Browser",
+        "ctx.open_http": "🌐  Open http://{ip}",
+        "ctx.open_https": "🔒  Open https://{ip}",
+        "ctx.ping_t": "📶  Continuous Ping (ping -t {ip})",
+        "ctx.copy_cell": "📋  Copy {col} ({preview})",
+        "ctx.copy_row": "📋  Copy Row (Tab-Separated)",
+        "ctx.copy_ip": "📋  Copy IP Address ({ip})",
+        "ctx.copy_mac": "📋  Copy MAC Address ({mac})",
+        "ctx.copy_all": "📋  Copy All Visible Rows (with Headers)",
     },
     "de": {
         "app.title": "Netzwerk-Gerätemonitor",
@@ -512,6 +550,44 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "• Nein = Trotzdem in '{active}' scannen\n"
             "• Abbrechen = Scan abbrechen"
         ),
+        "dlg.export_empty_title": "Keine Geräte",
+        "dlg.export_empty_msg": "Derzeit gibt es keine Geräte zum Exportieren.",
+        "dlg.export_scope_title": "Exportumfang",
+        "dlg.export_scope_msg": (
+            "NUR gespeicherte Geräte aus der Datenbank exportieren?\n\n"
+            "• Ja = Nur gespeicherte Geräte exportieren\n"
+            "• Nein = Alle Geräte exportieren (Gespeichert + Erkannt)\n"
+            "• Abbrechen = Export abbrechen"
+        ),
+        "dlg.export_title": "Gerätedaten exportieren ({env})",
+        "dlg.export_ok_title": "Export erfolgreich",
+        "dlg.export_ok_msg": "{count} Gerät(e) exportiert nach:\n{path}",
+        "dlg.export_err_title": "Exportfehler",
+        "dlg.export_err_msg": "Export fehlgeschlagen:\n{err}",
+        "dlg.import_title": "Gerätedaten importieren ({env})",
+        "dlg.import_ok_title": "Import abgeschlossen",
+        "dlg.import_ok_msg": (
+            "Gerätedaten erfolgreich importiert:\n\n"
+            "• Neu hinzugefügt: {added} Gerät(e)\n"
+            "• Aktualisiert: {updated} Gerät(e)"
+        ),
+        "dlg.import_err_title": "Importfehler",
+        "dlg.import_err_msg": "Import aus {path} fehlgeschlagen:\n{err}",
+        "status.exported": "{count} Gerät(e) nach {path} exportiert.",
+        "status.imported": "Geräte importiert: {added} neu, {updated} aktualisiert.",
+        "ctx.wol": "⚡  Wake-on-LAN senden ({mac})",
+        "ctx.rdp": "🖥  RDP-Verbindung öffnen ({ip}:{port})",
+        "ctx.ssh": "💻  SSH-Terminal öffnen ({ip}:{port})",
+        "ctx.open_url": "{icon}  {url} öffnen  (Port {port})",
+        "ctx.open_all_web": "🚀  Alle {count} Web-Ports im Browser öffnen",
+        "ctx.open_http": "🌐  http://{ip} öffnen",
+        "ctx.open_https": "🔒  https://{ip} öffnen",
+        "ctx.ping_t": "📶  Dauerping öffnen (ping -t {ip})",
+        "ctx.copy_cell": "📋  {col} kopieren ({preview})",
+        "ctx.copy_row": "📋  Zeile kopieren (Tab-getrennt)",
+        "ctx.copy_ip": "📋  IP-Adresse kopieren ({ip})",
+        "ctx.copy_mac": "📋  MAC-Adresse kopieren ({mac})",
+        "ctx.copy_all": "📋  Alle sichtbaren Zeilen kopieren (mit Kopfzeile)",
     },
 }
 
