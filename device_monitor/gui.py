@@ -168,6 +168,7 @@ from .database import (
 from .i18n import (
     LANGUAGE_MODES,
     localize_change_summary,
+    localize_manufacturer,
     localize_scan_progress,
     normalize_language_mode,
     resolve_language_code,
@@ -191,6 +192,7 @@ from .scanner import (
     scan_network,
     send_wol_magic_packet,
 )
+from .vendors import is_randomized_mac
 
 INTERVAL_OPTIONS: dict[str, int] = {
     "1 min": 60,
@@ -1849,6 +1851,27 @@ class DeviceMonitorApp:
 
         ttk.Separator(env_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
 
+        prune_row = ttk.Frame(env_card, style="CardBody.TFrame")
+        prune_row.pack(fill=tk.X, pady=(0, 10))
+        prune_meta = ttk.Frame(prune_row, style="CardBody.TFrame")
+        prune_meta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 16))
+        ttk.Label(prune_meta, text=self._t("settings.prune_title"), style="CardBold.TLabel").pack(
+            anchor=tk.W
+        )
+        ttk.Label(
+            prune_meta,
+            text=self._t("settings.prune_desc"),
+            style="CardMuted.TLabel",
+        ).pack(anchor=tk.W)
+        ttk.Button(
+            prune_row,
+            text=self._t("settings.prune_btn"),
+            style="Secondary.TButton",
+            command=self._prune_offline_unsaved_devices,
+        ).pack(side=tk.RIGHT)
+
+        ttk.Separator(env_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
+
         cleanup_row = ttk.Frame(env_card, style="CardBody.TFrame")
         cleanup_row.pack(fill=tk.X)
         cleanup_meta = ttk.Frame(cleanup_row, style="CardBody.TFrame")
@@ -2561,6 +2584,50 @@ class DeviceMonitorApp:
         )
         return removed
 
+    def _prune_offline_unsaved_devices(self, confirm: bool = True) -> int:
+        if self._is_scanning or self._is_rescanning:
+            self.status_var.set(
+                "Finish or cancel the active scan before cleaning up the environment."
+            )
+            return 0
+        candidates = [
+            d for d in self.db.devices.values() if (not d.saved) and (not d.online)
+        ]
+        count = len(candidates)
+        if count == 0:
+            if confirm:
+                messagebox.showinfo(
+                    self._t("dlg.prune_title"),
+                    self._t("dlg.prune_empty", env=self._active_environment),
+                    parent=self.root,
+                )
+            self.status_var.set(
+                self._t("dlg.prune_empty", env=self._active_environment)
+            )
+            return 0
+        if confirm and not messagebox.askyesno(
+            self._t("dlg.prune_title"),
+            self._t("dlg.prune_confirm", count=count, env=self._active_environment),
+            icon="warning",
+            parent=self.root,
+        ):
+            return 0
+
+        removed = self.db.prune_offline_unsaved_devices()
+        if self._selected_mac and self._selected_mac not in self.db.devices:
+            self._prepare_new_device_form()
+        self._refresh_device_table()
+        self._refresh_history_table()
+        self.logger.info(
+            "Pruned %d offline unsaved device(s) from environment %s",
+            removed,
+            self._active_environment,
+        )
+        self.status_var.set(
+            self._t("status.pruned_env", count=removed, env=self._active_environment)
+        )
+        return removed
+
     # ------------------------------------------------------------------
     # Non-Blocking Startup Network Detection
     # ------------------------------------------------------------------
@@ -2797,7 +2864,7 @@ class DeviceMonitorApp:
                 dev.display_name,
                 location_str,
                 dev.mac,
-                dev.manufacturer,
+                localize_manufacturer(dev.manufacturer, self._lang),
                 dev.ip or "—",
                 ports_str,
                 web_str,
@@ -3161,7 +3228,9 @@ class DeviceMonitorApp:
         self._clear_form_errors()
         self.edit_name_var.set(dev.name)
         self.edit_mac_var.set(dev.mac)
-        self.edit_vendor_var.set(dev.manufacturer or "—")
+        self.edit_vendor_var.set(
+            localize_manufacturer(dev.manufacturer, self._lang) if dev.manufacturer else "—"
+        )
         self.edit_ip_var.set(dev.ip)
         self.edit_hostname_var.set(dev.hostname or "—")
         if dev.online and dev.is_dhcp_server:
@@ -3263,12 +3332,20 @@ class DeviceMonitorApp:
                 wraplength=260,
             ).pack(anchor=tk.W, pady=(0, 6))
             if is_valid_mac(dev.mac):
-                ttk.Button(
-                    wol_frame,
-                    text=self._t("web.send_wol", mac=dev.mac),
-                    style="Secondary.TButton",
-                    command=lambda d=dev: self._send_wol_to_device(d),
-                ).pack(fill=tk.X, pady=(0, 4))
+                if is_randomized_mac(dev.mac):
+                    ttk.Label(
+                        wol_frame,
+                        text=self._t("web.wol_random_mac"),
+                        style="CardMuted.TLabel",
+                        wraplength=260,
+                    ).pack(anchor=tk.W, pady=(0, 4))
+                else:
+                    ttk.Button(
+                        wol_frame,
+                        text=self._t("web.send_wol", mac=dev.mac),
+                        style="Secondary.TButton",
+                        command=lambda d=dev: self._send_wol_to_device(d),
+                    ).pack(fill=tk.X, pady=(0, 4))
             if dev.open_ports:
                 last_ports = ", ".join(map(str, dev.open_ports))
                 ttk.Label(

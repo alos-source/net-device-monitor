@@ -75,6 +75,17 @@ class MacVendorDirectory:
 _default_directory = MacVendorDirectory()
 
 
+def is_randomized_mac(mac: str) -> bool:
+    """Return True if `mac` has the IEEE 802 Locally Administered Address (LAA) bit set."""
+    hex_mac = re.sub(r"[^0-9A-Fa-f]", "", (mac or "").strip()).upper()
+    if len(hex_mac) < 2:
+        return False
+    try:
+        return (int(hex_mac[:2], 16) & 0x02) != 0
+    except ValueError:
+        return False
+
+
 def get_manufacturer(mac: str) -> str:
     """Return the manufacturer name for a given MAC address using `mac_vendors.json`."""
     return _default_directory.lookup(mac)

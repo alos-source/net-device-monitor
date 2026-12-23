@@ -1317,6 +1317,64 @@ Ethernet adapter USB Lab NIC:
             with self.assertRaises(ValueError):
                 delete_environment_profile("Zuhause", base_dir=base_dir)
 
+    def test_randomized_mac_localization_wol_notice_and_prune_offline_unsaved(self) -> None:
+        import tkinter as tk
+        from device_monitor.gui import DeviceMonitorApp
+        from device_monitor.i18n import localize_manufacturer
+        from device_monitor.vendors import is_randomized_mac
+
+        # LAA bit (0x02) detection
+        self.assertTrue(is_randomized_mac("02:11:22:33:44:55"))
+        self.assertTrue(is_randomized_mac("DA:11:22:33:44:55"))
+        self.assertFalse(is_randomized_mac("00:11:32:AA:BB:CC"))
+
+        # German localization of manufacturer fallbacks
+        self.assertEqual(localize_manufacturer("Private / Randomized MAC", "de"), "Private / Zufällige MAC")
+        self.assertEqual(localize_manufacturer("Unknown", "de"), "Unbekannt")
+        self.assertEqual(localize_manufacturer("Private / Randomized MAC", "en"), "Private / Randomized MAC")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db = DeviceDatabase(Path(tmpdir) / "prune_test.json")
+            db.settings.language = "Deutsch"
+            # 1. Offline unsaved randomized MAC (should be pruned)
+            db.upsert_manual_device(mac="02:AA:BB:CC:DD:01", name="", ip="192.168.1.90", saved=False)
+            db.devices["02:AA:BB:CC:DD:01"].online = False
+            # 2. Online unsaved randomized MAC (should stay)
+            db.upsert_manual_device(mac="02:AA:BB:CC:DD:02", name="", ip="192.168.1.91", saved=False)
+            db.devices["02:AA:BB:CC:DD:02"].online = True
+            # 3. Offline saved hardware MAC (should stay)
+            db.upsert_manual_device(mac="00:11:32:AA:BB:03", name="NAS", ip="192.168.1.10", saved=True)
+            db.devices["00:11:32:AA:BB:03"].online = False
+            db.save()
+
+            root = tk.Tk()
+            root.withdraw()
+            app = DeviceMonitorApp(root, db)
+
+            # Manufacturer localized in table & details
+            self.assertEqual(
+                app.tree.item("02:AA:BB:CC:DD:01", "values")[5],
+                "Private / Zufällige MAC",
+            )
+            # Offline randomized MAC shows WoL unavailable notice instead of WoL button
+            app._render_web_buttons(db.devices["02:AA:BB:CC:DD:01"], force=True)
+            rand_texts = [
+                w.cget("text")
+                for child in app.web_buttons_container.winfo_children()
+                for w in child.winfo_children()
+                if "text" in w.keys()
+            ]
+            self.assertTrue(any("Wake-on-LAN ist für private / zufällige MAC-Adressen" in t for t in rand_texts))
+            self.assertFalse(any("Wake-on-LAN senden" in t for t in rand_texts))
+
+            # Prune offline unsaved removes only 02:AA:BB:CC:DD:01
+            removed = app._prune_offline_unsaved_devices(confirm=False)
+            self.assertEqual(removed, 1)
+            self.assertNotIn("02:AA:BB:CC:DD:01", db.devices)
+            self.assertIn("02:AA:BB:CC:DD:02", db.devices)
+            self.assertIn("00:11:32:AA:BB:03", db.devices)
+            app._on_close()
+
 
 if __name__ == "__main__":
     unittest.main()

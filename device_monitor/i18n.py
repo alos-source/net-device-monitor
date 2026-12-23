@@ -135,6 +135,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "web.last_seen": "Last seen online: {ts}",
         "web.never_seen_online": "Last seen online: Never seen online",
         "web.send_wol": "Send Wake-on-LAN ({mac})",
+        "web.wol_random_mac": "Wake-on-LAN is unavailable for private / randomized MAC addresses.",
         "web.last_ports": "Last known open ports: {ports}",
         "web.no_ports": "No open ports detected in last scan.\nTry opening HTTP/HTTPS directly:",
         # History view
@@ -169,9 +170,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "settings.env_add": "＋ New",
         "settings.env_rename": "Rename",
         "settings.env_delete": "Delete",
-        "settings.cleanup_title": "Cleanup Environment",
-        "settings.cleanup_desc": "Remove all saved and discovered device entries from the active environment",
-        "settings.cleanup_btn": "Cleanup Environment...",
+        "settings.prune_title": "Prune Offline Unsaved Devices",
+        "settings.prune_desc": "Remove only offline discovered (unsaved) entries, e.g. rotated random MACs — saved devices stay untouched",
+        "settings.prune_btn": "Prune Offline Unsaved...",
+        "settings.cleanup_title": "Clear All Devices in Environment",
+        "settings.cleanup_desc": "Remove every saved and discovered device from the active environment (other environments stay unchanged)",
+        "settings.cleanup_btn": "Clear All Devices...",
         "settings.theme_title": "App Theme",
         "settings.theme_desc": "Follow Windows 11 system theme or force Light / Dark Mode",
         "settings.lang_title": "Language / Sprache",
@@ -217,6 +221,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "status.deleted_device": "Deleted device {mac}",
         "status.ack_all": "All parameter change alerts acknowledged.",
         "status.cleared_env": "Cleared {count} device(s) from [{env}] environment.",
+        "status.pruned_env": "Removed {count} offline unsaved device(s) from [{env}].",
         "status.env_added": "Created and switched to [{env}] environment.",
         "status.env_renamed": "Renamed environment [{old}] to [{new}].",
         "status.env_deleted": "Deleted environment [{env}].",
@@ -248,6 +253,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "Remove all {count} device(s) from the '{env}' environment?\n\n"
             "Other environments and their device lists will remain unchanged.\n"
             "This action cannot be undone."
+        ),
+        "dlg.prune_title": "Prune Offline Unsaved Devices",
+        "dlg.prune_empty": "There are no offline unsaved devices in '{env}'.",
+        "dlg.prune_confirm": (
+            "Remove {count} offline unsaved device(s) from '{env}'?\n\n"
+            "Saved devices and currently online devices will remain unchanged."
         ),
         "dlg.mismatch_title": "Subnet Mismatch",
         "dlg.mismatch_tip": "\nNote: '{subnet}' matches your saved '{env}' environment.",
@@ -337,6 +348,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "web.last_seen": "Zuletzt online gesehen: {ts}",
         "web.never_seen_online": "Zuletzt online gesehen: Nie online gesehen",
         "web.send_wol": "Wake-on-LAN senden ({mac})",
+        "web.wol_random_mac": "Wake-on-LAN ist für private / zufällige MAC-Adressen nicht verfügbar.",
         "web.last_ports": "Zuletzt offene Ports: {ports}",
         "web.no_ports": "Keine offenen Ports beim letzten Scan gefunden.\nHTTP/HTTPS direkt öffnen:",
         # History view
@@ -371,9 +383,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "settings.env_add": "＋ Neu",
         "settings.env_rename": "Umbenennen",
         "settings.env_delete": "Löschen",
-        "settings.cleanup_title": "Umgebung bereinigen",
-        "settings.cleanup_desc": "Alle gespeicherten und erkannten Geräte aus der aktiven Umgebung entfernen",
-        "settings.cleanup_btn": "Umgebung bereinigen...",
+        "settings.prune_title": "Offline-Funde bereinigen",
+        "settings.prune_desc": "Entfernt nur offline gefundene (ungespeicherte) Einträge, z. B. zufällige MACs — gespeicherte Geräte bleiben erhalten",
+        "settings.prune_btn": "Offline-Funde bereinigen...",
+        "settings.cleanup_title": "Alle Geräte der Umgebung leeren",
+        "settings.cleanup_desc": "Entfernt alle gespeicherten und erkannten Geräte aus der aktiven Umgebung (andere Umgebungen bleiben unverändert)",
+        "settings.cleanup_btn": "Alle Geräte leeren...",
         "settings.theme_title": "Design / Theme",
         "settings.theme_desc": "Windows-11-Systemdesign folgen oder Hell / Dunkel erzwingen",
         "settings.lang_title": "Sprache / Language",
@@ -419,6 +434,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "status.deleted_device": "Gerät {mac} gelöscht",
         "status.ack_all": "Alle Änderungshinweise bestätigt.",
         "status.cleared_env": "{count} Gerät(e) aus Umgebung [{env}] entfernt.",
+        "status.pruned_env": "{count} offline gefundene(s) Gerät(e) aus [{env}] entfernt.",
         "status.env_added": "Umgebung [{env}] erstellt und aktiviert.",
         "status.env_renamed": "Umgebung [{old}] in [{new}] umbenannt.",
         "status.env_deleted": "Umgebung [{env}] gelöscht.",
@@ -450,6 +466,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "Alle {count} Gerät(e) aus der Umgebung '{env}' entfernen?\n\n"
             "Andere Umgebungen und deren Gerätelisten bleiben unverändert.\n"
             "Diese Aktion kann nicht rückgängig gemacht werden."
+        ),
+        "dlg.prune_title": "Offline-Funde bereinigen",
+        "dlg.prune_empty": "Es gibt keine offline gefundenen (ungespeicherten) Geräte in '{env}'.",
+        "dlg.prune_confirm": (
+            "{count} offline gefundene (ungespeicherte) Gerät(e) aus '{env}' entfernen?\n\n"
+            "Gespeicherte und aktuell online befindliche Geräte bleiben unverändert."
         ),
         "dlg.mismatch_title": "Abweichendes Subnetz",
         "dlg.mismatch_tip": "\nHinweis: '{subnet}' entspricht deiner gespeicherten Umgebung '{env}'.",
@@ -546,3 +568,14 @@ def localize_scan_progress(msg: str, lang: str = "en") -> str:
     if (m := _RE_SCAN_COMPLETE.match(msg)) is not None:
         return f"Scan abgeschlossen: {m.group(1)} aktive Geräte gefunden."
     return msg
+
+
+def localize_manufacturer(vendor: str, lang: str = "en") -> str:
+    """Localize built-in manufacturer fallback labels for display."""
+    if not vendor or lang != "de":
+        return vendor
+    if vendor == "Private / Randomized MAC":
+        return "Private / Zufällige MAC"
+    if vendor == "Unknown":
+        return "Unbekannt"
+    return vendor

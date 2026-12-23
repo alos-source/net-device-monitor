@@ -661,6 +661,32 @@ class DeviceDatabase:
             self.save()
             return count
 
+    def prune_offline_unsaved_devices(self) -> int:
+        """Remove offline unsaved (discovered-only) devices, e.g. rotated random MACs."""
+        with self._lock:
+            to_remove = [
+                mac
+                for mac, dev in self.devices.items()
+                if (not dev.saved) and (not dev.online)
+            ]
+            if not to_remove:
+                return 0
+            for mac in to_remove:
+                del self.devices[mac]
+            self._record_event(
+                mac="—",
+                device_name="Environment Cleanup",
+                change_type="DEVICE_REMOVED",
+                old_value=f"{len(to_remove)} offline unsaved device(s)",
+                new_value="0 offline unsaved devices",
+                description=(
+                    f"Pruned {len(to_remove)} offline unsaved device(s) from "
+                    f"environment '{self.settings.environment}'"
+                ),
+            )
+            self.save()
+            return len(to_remove)
+
     def clear_history(self) -> None:
         """Clear the parameter change log."""
         with self._lock:
