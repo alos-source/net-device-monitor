@@ -2,6 +2,14 @@
 
 All notable changes to **Network Device Monitor** are documented in this file.
 
+## [0.5.1] - 2026-12-23
+
+### Added
+- **MIT License & In-App Legal Links**: Added OSI MIT `LICENSE` file, in-app **View License** dialog, and **Source Code (GitHub)** link in **About / Info**.
+- **Manual Check for Updates**: Strictly offline-first **Check for Updates** button in **About / Info** querying GitHub Releases only when clicked.
+- **Windows File Properties & Portable ZIP**: Generated PyInstaller `VSVersionInfo` version resource (`Properties → Details`) and added `DeviceMonitor-v<ver>-win64-portable.zip` + `.sha256` to local and GitHub Release builds.
+- **Documentation**: Added `CHANGELOG.md`, CI/MIT badges, and a **Privacy & Offline-First** section in `README.md`.
+
 ## [0.5.0] - 2026-12-23
 
 ### Added
