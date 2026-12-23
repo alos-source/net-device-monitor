@@ -1375,6 +1375,45 @@ Ethernet adapter USB Lab NIC:
             self.assertIn("00:11:32:AA:BB:03", db.devices)
             app._on_close()
 
+    def test_keyboard_shortcuts(self) -> None:
+        import tkinter as tk
+        from device_monitor.gui import DeviceMonitorApp
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db = DeviceDatabase(Path(tmpdir) / "shortcuts_test.json")
+            root = tk.Tk()
+            root.withdraw()
+            app = DeviceMonitorApp(root, db)
+
+            # Ctrl+1..4 view switching
+            app._shortcut_switch_view("history")
+            self.assertEqual(app._active_view, "history")
+            app._shortcut_switch_view("settings")
+            self.assertEqual(app._active_view, "settings")
+            app._shortcut_switch_view("about")
+            self.assertEqual(app._active_view, "about")
+
+            # Ctrl+F from About switches to Devices and focuses filter
+            app._shortcut_focus_filter()
+            self.assertEqual(app._active_view, "devices")
+
+            # Esc clears active filter on Devices
+            app.search_var.set("router")
+            app._shortcut_escape()
+            self.assertEqual(app.search_var.get(), "")
+
+            # Esc clears active filter on History
+            app._shortcut_switch_view("history")
+            app.hist_search_var.set("IP_CHANGED")
+            app._shortcut_escape()
+            self.assertEqual(app.hist_search_var.get(), "")
+
+            # Ctrl+N switches to Devices and prepares new device form
+            app._shortcut_new_device()
+            self.assertEqual(app._active_view, "devices")
+            self.assertIsNone(app._selected_mac)
+            app._on_close()
+
 
 if __name__ == "__main__":
     unittest.main()

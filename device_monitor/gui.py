@@ -347,6 +347,7 @@ class DeviceMonitorApp:
 
         self._configure_styles()
         self._build_ui()
+        self._bind_keyboard_shortcuts()
         self._switch_view("devices")
         self._refresh_device_table()
         self._refresh_history_table()
@@ -1208,9 +1209,8 @@ class DeviceMonitorApp:
         ttk.Label(filter_bar, text=self._t("devices.filter")).pack(side=tk.LEFT, padx=(0, 8))
         self.search_var = tk.StringVar(value=self.db.settings.search_query)
         self.search_var.trace_add("write", lambda *_: self._on_filter_changed())
-        ttk.Entry(filter_bar, textvariable=self.search_var, width=24).pack(
-            side=tk.LEFT, padx=(0, 12)
-        )
+        self.search_entry = ttk.Entry(filter_bar, textvariable=self.search_var, width=24)
+        self.search_entry.pack(side=tk.LEFT, padx=(0, 12))
 
         self.filter_saved_var = tk.BooleanVar(value=self.db.settings.filter_saved_only)
         ttk.Checkbutton(
@@ -1678,9 +1678,10 @@ class DeviceMonitorApp:
         ttk.Label(hist_filter_bar, text=self._t("devices.filter")).pack(side=tk.LEFT, padx=(0, 8))
         self.hist_search_var = tk.StringVar(value=self.db.settings.history_search_query)
         self.hist_search_var.trace_add("write", lambda *_: self._on_history_filter_changed())
-        ttk.Entry(hist_filter_bar, textvariable=self.hist_search_var, width=24).pack(
-            side=tk.LEFT, padx=(0, 12)
+        self.hist_search_entry = ttk.Entry(
+            hist_filter_bar, textvariable=self.hist_search_var, width=24
         )
+        self.hist_search_entry.pack(side=tk.LEFT, padx=(0, 12))
 
         ttk.Label(hist_filter_bar, text=self._t("history.type")).pack(side=tk.LEFT, padx=(0, 8))
         initial_type = self.db.settings.history_type_filter or "ALL"
@@ -2169,6 +2170,87 @@ class DeviceMonitorApp:
             style="Secondary.TButton",
             command=self._open_log_folder,
         ).pack(side=tk.LEFT)
+
+        # Keyboard Shortcuts reference card
+        sc_outer, sc_card = self._create_surface_card(
+            view, title=self._t("about.shortcuts_card"), padding=16
+        )
+        sc_outer.grid(row=2, column=0, sticky="nw", pady=(12, 0))
+        sc_grid = ttk.Frame(sc_card, style="CardBody.TFrame")
+        sc_grid.pack(fill=tk.X)
+        shortcut_rows = (
+            ("F5", self._t("shortcut.scan")),
+            ("Shift+F5", self._t("shortcut.rescan")),
+            ("Ctrl+F", self._t("shortcut.filter")),
+            ("Ctrl+N", self._t("shortcut.new_device")),
+            ("Ctrl+S", self._t("shortcut.save")),
+            ("Esc", self._t("shortcut.escape")),
+            ("Ctrl+1 … 4", self._t("shortcut.views")),
+        )
+        for row_idx, (keys, desc) in enumerate(shortcut_rows):
+            ttk.Label(sc_grid, text=keys, style="CardMono.TLabel", width=12).grid(
+                row=row_idx, column=0, sticky=tk.W, padx=(0, 14), pady=2
+            )
+            ttk.Label(sc_grid, text=desc, style="Card.TLabel").grid(
+                row=row_idx, column=1, sticky=tk.W, pady=2
+            )
+
+    def _bind_keyboard_shortcuts(self) -> None:
+        self.root.bind("<F5>", self._shortcut_scan)
+        self.root.bind("<Shift-F5>", self._shortcut_rescan)
+        self.root.bind("<Control-f>", self._shortcut_focus_filter)
+        self.root.bind("<Control-F>", self._shortcut_focus_filter)
+        self.root.bind("<Control-n>", self._shortcut_new_device)
+        self.root.bind("<Control-N>", self._shortcut_new_device)
+        self.root.bind("<Control-s>", self._shortcut_save_device)
+        self.root.bind("<Control-S>", self._shortcut_save_device)
+        self.root.bind("<Escape>", self._shortcut_escape)
+        self.root.bind("<Control-Key-1>", lambda _e: self._shortcut_switch_view("devices"))
+        self.root.bind("<Control-Key-2>", lambda _e: self._shortcut_switch_view("history"))
+        self.root.bind("<Control-Key-3>", lambda _e: self._shortcut_switch_view("settings"))
+        self.root.bind("<Control-Key-4>", lambda _e: self._shortcut_switch_view("about"))
+
+    def _shortcut_switch_view(self, view_key: str) -> str:
+        self._switch_view(view_key)
+        return "break"
+
+    def _shortcut_scan(self, _event: object = None) -> str:
+        self.start_network_scan()
+        return "break"
+
+    def _shortcut_rescan(self, _event: object = None) -> str:
+        if self._active_view == "devices":
+            self._rescan_selected_device()
+        return "break"
+
+    def _shortcut_focus_filter(self, _event: object = None) -> str:
+        if self._active_view == "history" and hasattr(self, "hist_search_entry"):
+            self.hist_search_entry.focus_set()
+            self.hist_search_entry.selection_range(0, tk.END)
+            return "break"
+        self._switch_view("devices")
+        if hasattr(self, "search_entry"):
+            self.search_entry.focus_set()
+            self.search_entry.selection_range(0, tk.END)
+        return "break"
+
+    def _shortcut_new_device(self, _event: object = None) -> str:
+        self._prepare_new_device_form()
+        return "break"
+
+    def _shortcut_save_device(self, _event: object = None) -> str:
+        if self._active_view == "devices":
+            self._save_device_from_form()
+        return "break"
+
+    def _shortcut_escape(self, _event: object = None) -> str:
+        if self._is_scanning or self._is_rescanning:
+            self._cancel_running_scan()
+        elif self._active_view == "devices" and self.search_var.get():
+            self.search_var.set("")
+        elif self._active_view == "history" and self.hist_search_var.get():
+            self.hist_search_var.set("")
+        return "break"
 
     # ------------------------------------------------------------------
     # Bottom Status Bar (24-28px height, Progress, Cancel, Env, Build Info)
