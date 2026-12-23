@@ -41,6 +41,21 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+function Format-NativeOption {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Flag,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Value
+    )
+
+    if ($PSVersionTable.PSVersion.Major -lt 7 -and $Value -match '\s') {
+        return ('{0}="{1}"' -f $Flag, $Value)
+    }
+    return ('{0}={1}' -f $Flag, $Value)
+}
+
 function Invoke-NativeCommand {
     [CmdletBinding()]
     param(
@@ -170,12 +185,12 @@ if ($PSCmdlet.ShouldProcess($artifactPath, ("Package standalone Windows 11 bundl
                 "--include-data-files=assets/app_icon.ico=assets/app_icon.ico",
                 "--include-data-files=LICENSE=LICENSE",
                 "--include-module=device_monitor._build_info",
-                "--company-name=alos-source",
-                "--product-name", "Network Device Monitor",
-                "--file-description", "Network Device Monitor for Windows 11",
+                (Format-NativeOption -Flag "--company-name" -Value "alos-source"),
+                (Format-NativeOption -Flag "--product-name" -Value "Network Device Monitor"),
+                (Format-NativeOption -Flag "--file-description" -Value "Network Device Monitor for Windows 11"),
                 ("--file-version={0}" -f $winFileVersion),
                 ("--product-version={0}" -f $winFileVersion),
-                "--copyright", "Copyright (c) 2026 alos-source (MIT License)",
+                (Format-NativeOption -Flag "--copyright" -Value "Copyright (c) 2026 alos-source (MIT License)"),
                 "--output-dir=dist",
                 "--output-filename=DeviceMonitor.exe",
                 "--assume-yes-for-downloads",
