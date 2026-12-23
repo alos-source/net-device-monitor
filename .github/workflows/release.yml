@@ -34,10 +34,10 @@ jobs:
         shell: pwsh
         run: uv run python -m unittest discover -s tests -v
 
-      - name: Build standalone Windows 11 executable
+      - name: Build standalone Windows 11 bundle (Nuitka)
         shell: pwsh
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Clean
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Clean -Packager Nuitka
 
       - name: Smoke-test portable bundle outside repo
         shell: pwsh

@@ -5,16 +5,19 @@
 .DESCRIPTION
     Generates deterministic build metadata (device_monitor/_build_info.py) from pyproject.toml
     and Git state (including -dirty flag and UTC build timestamp), then packages the application
-    into dist/DeviceMonitor.exe using PyInstaller and app.manifest (PerMonitorV2 High-DPI).
+    into a portable Windows 11 bundle using Nuitka (--standalone, default) or PyInstaller.
 
 .PARAMETER BuildNumber
     Optional explicit build number override (defaults to CI BUILD_NUMBER / Git commit count).
+
+.PARAMETER Packager
+    Packaging backend to use: 'Nuitka' (default, compiles to native C/MSVC) or 'PyInstaller'.
 
 .PARAMETER Clean
     Removes previous build/ and dist/ directories before packaging (safely checks ReparsePoints).
 
 .PARAMETER SkipPackage
-    Generates device_monitor/_build_info.py only without invoking PyInstaller.
+    Generates device_monitor/_build_info.py only without invoking the packager.
 
 .EXAMPLE
     .\build.ps1 -Clean
@@ -23,6 +26,10 @@
 param(
     [Parameter()]
     [string]$BuildNumber = "",
+
+    [Parameter()]
+    [ValidateSet("Nuitka", "PyInstaller")]
+    [string]$Packager = "Nuitka",
 
     [Parameter()]
     [switch]$Clean,
@@ -128,21 +135,72 @@ if ($SkipPackage) {
     }
 }
 
-# 2. Build standalone Windows 11 executable via PyInstaller
-$pyinstallerArgs = @(
-    "run",
-    "--with", "pyinstaller",
-    "pyinstaller",
-    "--noconfirm",
-    "--clean",
-    $specPath
-)
+# Read VERSION from generated _build_info.py for versioned release filename & Nuitka metadata
+$version = "0.0.0"
+if (Test-Path -LiteralPath $buildInfoOutput) {
+    $match = Select-String -LiteralPath $buildInfoOutput -Pattern "^VERSION\s*=\s*'([^']+)'" | Select-Object -First 1
+    if ($null -ne $match -and $match.Matches.Count -gt 0) {
+        $version = $match.Matches[0].Groups[1].Value
+    }
+}
+$verParts = @($version.Split("-")[0].Split(".") | Where-Object { $_ -match '^\d+$' })
+while ($verParts.Count -lt 4) { $verParts += "0" }
+$winFileVersion = ($verParts[0..3] -join ".")
 
-if ($PSCmdlet.ShouldProcess($artifactPath, "Package standalone Windows 11 executable")) {
-    Write-Information "Packaging DeviceMonitor.exe via PyInstaller..." -InformationAction Continue
+# 2. Build standalone Windows 11 bundle via Nuitka (default) or PyInstaller
+if ($PSCmdlet.ShouldProcess($artifactPath, ("Package standalone Windows 11 bundle via {0}" -f $Packager))) {
     Push-Location -LiteralPath $repoRoot
     try {
-        Invoke-NativeCommand -FilePath "uv" -Arguments $pyinstallerArgs
+        if ($Packager -eq "Nuitka") {
+            Write-Information "Compiling DeviceMonitor.exe via Nuitka (--standalone)..." -InformationAction Continue
+            if (Test-Path -LiteralPath $bundleDir) {
+                Remove-DirectorySafely -LiteralPath $bundleDir
+            }
+            $nuitkaArgs = @(
+                "run",
+                "--with", "nuitka",
+                "--with", "ordered-set",
+                "--with", "zstandard",
+                "python", "-m", "nuitka",
+                "--standalone",
+                "--enable-plugin=tk-inter",
+                "--windows-console-mode=disable",
+                "--windows-icon-from-ico=assets/app_icon.ico",
+                "--include-data-files=mac_vendors.json=mac_vendors.json",
+                "--include-data-files=assets/app_icon.ico=assets/app_icon.ico",
+                "--include-data-files=LICENSE=LICENSE",
+                "--include-module=device_monitor._build_info",
+                "--company-name=alos-source",
+                "--product-name", "Network Device Monitor",
+                "--file-description", "Network Device Monitor for Windows 11",
+                ("--file-version={0}" -f $winFileVersion),
+                ("--product-version={0}" -f $winFileVersion),
+                "--copyright", "Copyright (c) 2026 alos-source (MIT License)",
+                "--output-dir=dist",
+                "--output-filename=DeviceMonitor.exe",
+                "--assume-yes-for-downloads",
+                "--remove-output",
+                "main.py"
+            )
+            Invoke-NativeCommand -FilePath "uv" -Arguments $nuitkaArgs
+            $nuitkaDistDir = Join-Path -Path $distDir -ChildPath "main.dist"
+            if (-not (Test-Path -LiteralPath $nuitkaDistDir)) {
+                throw ("Expected Nuitka output folder was not created: {0}" -f $nuitkaDistDir)
+            }
+            Move-Item -LiteralPath $nuitkaDistDir -Destination $bundleDir -Force
+        }
+        else {
+            Write-Information "Packaging DeviceMonitor.exe via PyInstaller (--onedir)..." -InformationAction Continue
+            $pyinstallerArgs = @(
+                "run",
+                "--with", "pyinstaller",
+                "pyinstaller",
+                "--noconfirm",
+                "--clean",
+                $specPath
+            )
+            Invoke-NativeCommand -FilePath "uv" -Arguments $pyinstallerArgs
+        }
     }
     finally {
         Pop-Location
@@ -150,15 +208,6 @@ if ($PSCmdlet.ShouldProcess($artifactPath, "Package standalone Windows 11 execut
 
     if (-not (Test-Path -LiteralPath $artifactPath)) {
         throw ("Expected build artifact was not created: {0}" -f $artifactPath)
-    }
-
-    # Read VERSION from generated _build_info.py for versioned release filename
-    $version = "0.0.0"
-    if (Test-Path -LiteralPath $buildInfoOutput) {
-        $match = Select-String -LiteralPath $buildInfoOutput -Pattern "^VERSION\s*=\s*'([^']+)'" | Select-Object -First 1
-        if ($null -ne $match -and $match.Matches.Count -gt 0) {
-            $version = $match.Matches[0].Groups[1].Value
-        }
     }
 
     $releaseDir = Join-Path -Path $distDir -ChildPath ("v{0}" -f $version)

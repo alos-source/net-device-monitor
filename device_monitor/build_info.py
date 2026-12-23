@@ -39,10 +39,14 @@ APP_DATA_DIR_NAME = "DeviceMonitor"
 
 
 def get_resource_dir() -> Path:
-    """Return directory containing bundled read-only resources (PyInstaller _MEIPASS or repo root)."""
+    """Return directory containing bundled read-only resources (Nuitka, PyInstaller, or repo root)."""
     meipass = getattr(sys, "_MEIPASS", None)
     if getattr(sys, "frozen", False) and meipass:
         return Path(meipass)
+    if "__compiled__" in globals() or getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        if (exe_dir / "mac_vendors.json").is_file() or (exe_dir / "assets").is_dir():
+            return exe_dir
     return APP_DIR
 
 

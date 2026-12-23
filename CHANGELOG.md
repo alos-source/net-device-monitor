@@ -2,6 +2,12 @@
 
 All notable changes to **Network Device Monitor** are documented in this file.
 
+## [0.5.3] - 2026-12-23
+
+### Changed
+- Switched Windows release compiler from PyInstaller to **Nuitka (`--standalone`)** compiling Python to native C/MSVC machine code (eliminating PyInstaller bootloader false positives while keeping `-Packager PyInstaller` as an optional fallback in `build.ps1`).
+- Updated `get_resource_dir()` in `build_info.py` to seamlessly resolve bundled resources in Nuitka standalone, PyInstaller, and source runs.
+
 ## [0.5.2] - 2026-12-23
 
 ### Changed
