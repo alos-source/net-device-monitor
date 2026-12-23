@@ -13,6 +13,7 @@ PROJECT_ROOT = Path(SPECPATH).resolve()
 datas = [
     (str(PROJECT_ROOT / "mac_vendors.json"), "."),
     (str(PROJECT_ROOT / "assets" / "app_icon.ico"), "assets"),
+    (str(PROJECT_ROOT / "LICENSE"), "."),
 ]
 
 hiddenimports = [

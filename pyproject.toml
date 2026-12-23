@@ -3,6 +3,7 @@ name = "device-monitor"
 version = "0.5.0"
 description = "Windows 11 Network Device Monitor with MAC-based device database, port scanner, web-management launcher, and parameter change alerts."
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.12"
 dependencies = []
 
