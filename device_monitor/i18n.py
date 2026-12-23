@@ -190,7 +190,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "settings.enabled": "Enabled",
         "settings.test_alert": "Test Alert",
         "settings.io_title": "Import / Export Devices",
-        "settings.io_desc": "Backup or migrate master device data (MAC, Name, IP, Notes) as CSV or JSON",
+        "settings.io_desc": "Backup or migrate master device data (MAC, Name, IP, Location, Mobile, Notes) as CSV or JSON",
         "settings.export": "Export...",
         "settings.import": "Import...",
         # About view

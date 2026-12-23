@@ -697,8 +697,8 @@ class DeviceDatabase:
         self, export_path: Path | str, saved_only: bool = False
     ) -> int:
         """
-        Export basic device data (mac, name, ip, notes, saved) to a CSV or JSON file.
-        Returns the number of exported devices.
+        Export device master data (mac, name, ip, location, is_mobile, notes, saved)
+        to a CSV or JSON file. Returns the number of exported devices.
         """
         target = Path(export_path)
         with self._lock:
@@ -808,7 +808,10 @@ class DeviceDatabase:
             ts = now_iso()
             for item in raw_entries:
                 raw_mac = str(
-                    item.get("mac") or item.get("mac_address") or ""
+                    item.get("mac")
+                    or item.get("mac_address")
+                    or item.get("mac-adresse")
+                    or ""
                 ).strip()
                 if not is_valid_mac(raw_mac):
                     continue
@@ -817,17 +820,37 @@ class DeviceDatabase:
                     item.get("name")
                     or item.get("device_name")
                     or item.get("devicename")
+                    or item.get("gerätename")
                     or ""
                 ).strip()
-                ip = str(item.get("ip") or item.get("ip_address") or "").strip()
-                location = str(item.get("location") or "").strip()
-                raw_mobile = item.get("is_mobile", item.get("mobile", False))
+                ip = str(
+                    item.get("ip")
+                    or item.get("ip_address")
+                    or item.get("ip-adresse")
+                    or ""
+                ).strip()
+                location = str(
+                    item.get("location") or item.get("standort") or ""
+                ).strip()
+                has_mobile_key = any(
+                    k in item for k in ("is_mobile", "mobile", "mobil")
+                )
+                raw_mobile = item.get(
+                    "is_mobile", item.get("mobile", item.get("mobil", False))
+                )
                 if isinstance(raw_mobile, str):
                     is_mobile = raw_mobile.strip().lower() in {"true", "1", "yes", "ja"}
                 else:
                     is_mobile = bool(raw_mobile)
-                notes = str(item.get("notes") or item.get("note") or "").strip()
-                raw_saved = item.get("saved", True)
+                if is_mobile:
+                    location = ""
+                notes = str(
+                    item.get("notes")
+                    or item.get("note")
+                    or item.get("notizen")
+                    or ""
+                ).strip()
+                raw_saved = item.get("saved", item.get("gespeichert", True))
                 if isinstance(raw_saved, str):
                     saved = raw_saved.strip().lower() not in {"false", "0", "no", "nein"}
                 else:
@@ -852,10 +875,12 @@ class DeviceDatabase:
                         existing.name = name
                     if ip:
                         existing.ip = ip
-                    if location:
-                        existing.location = location
-                    if "is_mobile" in item or "mobile" in item:
+                    if has_mobile_key:
                         existing.is_mobile = is_mobile
+                        if is_mobile:
+                            existing.location = ""
+                    if location and not existing.is_mobile:
+                        existing.location = location
                     if notes:
                         existing.notes = notes
                     existing.saved = saved

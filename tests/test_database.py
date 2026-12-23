@@ -91,14 +91,18 @@ class TestDatabase(unittest.TestCase):
                 mac="00:11:32:AA:BB:CC",
                 name="Synology NAS",
                 ip="192.168.178.50",
+                location="Server Rack",
+                is_mobile=False,
                 notes="Main Storage",
                 saved=True,
             )
             db1.upsert_manual_device(
                 mac="3C:A6:2F:11:22:33",
-                name="FritzBox Router",
-                ip="192.168.178.1",
-                notes="Gateway",
+                name="Work Phone",
+                ip="192.168.178.60",
+                location="",
+                is_mobile=True,
+                notes="iPhone",
                 saved=True,
             )
 
@@ -107,16 +111,35 @@ class TestDatabase(unittest.TestCase):
             self.assertEqual(db1.export_basic_devices(csv_file), 2)
             self.assertEqual(db1.export_basic_devices(json_file), 2)
 
-            # Import from CSV into fresh DB
+            # Import from CSV into fresh DB (preserves location and is_mobile)
             db_csv = DeviceDatabase(tmp_path / "db_csv.json")
             added, updated = db_csv.import_basic_devices(csv_file)
             self.assertEqual((added, updated), (2, 0))
             self.assertEqual(db_csv.devices["00:11:32:AA:BB:CC"].name, "Synology NAS")
+            self.assertEqual(db_csv.devices["00:11:32:AA:BB:CC"].location, "Server Rack")
+            self.assertFalse(db_csv.devices["00:11:32:AA:BB:CC"].is_mobile)
             self.assertEqual(db_csv.devices["00:11:32:AA:BB:CC"].notes, "Main Storage")
+            self.assertTrue(db_csv.devices["3C:A6:2F:11:22:33"].is_mobile)
+            self.assertEqual(db_csv.devices["3C:A6:2F:11:22:33"].location, "")
 
             # Import from JSON into existing DB (should update 2)
             added2, updated2 = db_csv.import_basic_devices(json_file)
             self.assertEqual((added2, updated2), (0, 2))
+
+            # Import German semicolon-separated Excel CSV with localized headers
+            de_csv = tmp_path / "de_import.csv"
+            de_csv.write_text(
+                "MAC-Adresse;Gerätename;IP-Adresse;Standort;Mobil;Notizen;Gespeichert\n"
+                "AA:BB:CC:DD:EE:99;Drucker;192.168.178.80;Büro;Nein;LaserJet;Ja\n",
+                encoding="utf-8-sig",
+            )
+            added3, updated3 = db_csv.import_basic_devices(de_csv)
+            self.assertEqual((added3, updated3), (1, 0))
+            printer = db_csv.devices["AA:BB:CC:DD:EE:99"]
+            self.assertEqual(printer.name, "Drucker")
+            self.assertEqual(printer.location, "Büro")
+            self.assertFalse(printer.is_mobile)
+            self.assertEqual(printer.notes, "LaserJet")
 
 
     def test_cross_environment_mac_recognition_on_discovery(self) -> None:

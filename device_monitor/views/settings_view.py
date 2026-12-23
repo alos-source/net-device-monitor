@@ -10,6 +10,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from ..build_info import get_build_info, is_temporary_environment
 from ..database import (
+    _slugify_env_name,
     add_environment_profile,
     delete_environment_profile,
     list_environment_names,
@@ -563,12 +564,13 @@ class SettingsViewMixin:
         initial_dir = self.db.settings.last_export_dir
         if not initial_dir or not Path(initial_dir).is_dir():
             initial_dir = None
+        env_slug = _slugify_env_name(self._active_environment)
         file_path = filedialog.asksaveasfilename(
             parent=self.root,
-            title="Export Basic Device Data",
+            title=f"Export Device Data ({self._active_environment})",
             initialdir=initial_dir,
             defaultextension=".csv",
-            initialfile="devices_export.csv",
+            initialfile=f"devices_{env_slug}_export.csv",
             filetypes=[
                 ("CSV File (*.csv)", "*.csv"),
                 ("JSON File (*.json)", "*.json"),
