@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to **Network Device Monitor** are documented in this file.
+
+## [0.5.0] - 2026-12-23
+
+### Added
+- **Configurable Network Environments**: Add, rename, and delete custom network environments in Settings (`profile.json` registry) without moving existing database files.
+- **Cross-Environment MAC Recognition & Sightings**: Saved roaming devices discovered in another environment (including `Temporary`) automatically carry over their Name, Notes, and `Personal / Mobile` flag; **Device Details** displays read-only **Seen in:** (`first_seen → last_seen`) timestamps across environments.
+- **Ping Latency & Quick Ping**: Automatic round-trip ping latency (ms) during scans/rescans, color-coded **Ping** display + **Quick Ping** button in Device Details, optional sortable **Ping** table column, and right-click **Continuous Ping (`ping -t`)**.
+- **Drag-and-Drop Column Reordering**: Reorder columns directly by dragging headers in both **Devices** and **History** tables (persisted per environment, with **Reset Column Order**).
+- **Keyboard Shortcuts**: `F5` (Scan), `Shift+F5` (Rescan), `Ctrl+F` (Filter), `Ctrl+N` (New Device), `Ctrl+S` (Save), `Esc` (Cancel scan / clear filter), `Ctrl+1..4` (Switch views), plus a reference card in **About / Info**.
+- **Randomized-MAC Improvements & Prune Offline Unsaved**: Localized manufacturer fallbacks (`Private / Zufällige MAC`, `Unbekannt`), WoL unavailability notice for randomized MACs, and **Prune Offline Unsaved** in Settings.
+- **Release & Distribution Polish**: MIT `LICENSE` + in-app license viewer, GitHub repo link, manual **Check for Updates** button, Windows `VSVersionInfo` file properties resource, portable `.zip` release archive, German Excel CSV header support, and automated Windows CI workflow (`ci.yml`).
+
+### Changed
+- Reorganized **Settings** into clearly scoped cards (**Active Environment**, **Environment Settings**, **Global App Settings**), moving **Windows 11 Toast Notifications** to Global App Settings.
+- Modularized GUI into `device_monitor/theme.py` and `device_monitor/views/` (`devices_view.py`, `history_view.py`, `settings_view.py`, `about_view.py`) and split tests into `test_database.py`, `test_gui.py`, and `test_scanner_and_models.py`.
+
+## [0.4.0] - 2026-12-19
+
+### Added
+- **Multilingual UI (`System` / `English` / `Deutsch`)** with Windows 11 display language auto-detection and instant live switching.
+- Automatic `app.manifest` version synchronization in `scripts/generate_build_info.py`.
+
+### Fixed
+- Eliminated UI flicker during single-device **Rescan** and **Clear Alert**.
+- Fixed Windows CI test issues with 8.3 short paths and `GITHUB_RUN_NUMBER`.
+
+## [0.3.0] - 2026-12-18
+
+### Added
+- **Temporary** in-memory session mode (#1), **Cleanup Environment** (#3), and **Last seen online** timestamps for offline devices (#4).
+- Multi-NIC subnet selector with automatic NIC binding for Wake-on-LAN and DHCP broadcasts.
+- **Smart Subnet Mismatch Guardrail** and startup subnet-match hints.
+
+## [0.2.0] - 2026-12-06
+
+### Added
+- Windows 11 Fluent UI refresh with **System / Light / Dark Mode**, native dark titlebar, clickable KPI tiles, elevated surface cards, `Location` + `Personal / Mobile` flags, and automated PyInstaller release packaging (`build.ps1` + `release.yml`).
+
+## [0.1.0] - 2026-11-30
+
+### Added
+- Initial Windows 11 Network Device Monitor with MAC-based catalog, ARP/ping/port/DHCP discovery, Web/RDP/SSH quick access, Wake-on-LAN, Change History, and Windows 11 Toast notifications.

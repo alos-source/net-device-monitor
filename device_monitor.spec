@@ -39,6 +39,8 @@ a = Analysis(
 
 pyz = PYZ(a.pure)
 
+version_file_path = PROJECT_ROOT / "device_monitor" / "_version_info.txt"
+
 exe = EXE(
     pyz,
     a.scripts,
@@ -60,4 +62,5 @@ exe = EXE(
     entitlements_file=None,
     icon=str(PROJECT_ROOT / "assets" / "app_icon.ico"),
     manifest=str(PROJECT_ROOT / "app.manifest"),
+    version=str(version_file_path) if version_file_path.is_file() else None,
 )

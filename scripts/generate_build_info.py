@@ -166,6 +166,55 @@ def sync_app_manifest_version(manifest_path: Path, version: str) -> bool:
     return True
 
 
+def render_windows_version_info(info: BuildInfo) -> str:
+    """Render a PyInstaller Windows VSVersionInfo resource file for File Properties -> Details."""
+    parts = [int(p) for p in normalize_manifest_version(info.version).split(".")]
+    filevers = tuple(parts[:4])
+    ver_str = ".".join(str(p) for p in filevers)
+    year = info.build_timestamp_utc[:4] if len(info.build_timestamp_utc) >= 4 else "2026"
+    return (
+        "# UTF-8\n"
+        "# Auto-generated Windows version resource for PyInstaller. Do not edit manually.\n"
+        "VSVersionInfo(\n"
+        "  ffi=FixedFileInfo(\n"
+        f"    filevers={filevers!r},\n"
+        f"    prodvers={filevers!r},\n"
+        "    mask=0x3F,\n"
+        "    flags=0x0,\n"
+        "    OS=0x40004,\n"
+        "    fileType=0x1,\n"
+        "    subtype=0x0,\n"
+        "    date=(0, 0),\n"
+        "  ),\n"
+        "  kids=[\n"
+        "    StringFileInfo([\n"
+        "      StringTable(\n"
+        "        '040904B0',\n"
+        "        [\n"
+        "          StringStruct('CompanyName', 'alos-source'),\n"
+        "          StringStruct('FileDescription', 'Network Device Monitor for Windows 11'),\n"
+        f"          StringStruct('FileVersion', {ver_str!r}),\n"
+        "          StringStruct('InternalName', 'DeviceMonitor'),\n"
+        f"          StringStruct('LegalCopyright', 'Copyright (c) {year} alos-source (MIT License)'),\n"
+        "          StringStruct('OriginalFilename', 'DeviceMonitor.exe'),\n"
+        "          StringStruct('ProductName', 'Network Device Monitor'),\n"
+        f"          StringStruct('ProductVersion', {info.version!r}),\n"
+        "        ],\n"
+        "      )\n"
+        "    ]),\n"
+        "    VarFileInfo([VarStruct('Translation', [1033, 1200])]),\n"
+        "  ],\n"
+        ")\n"
+    )
+
+
+def write_windows_version_info(output_path: Path, info: BuildInfo) -> None:
+    """Write the rendered PyInstaller Windows version resource file to disk."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(render_windows_version_info(info), encoding="utf-8")
+    LOGGER.info("Wrote Windows version resource to %s", output_path)
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Generate _build_info.py for Python desktop builds.")
     parser.add_argument(
@@ -193,6 +242,12 @@ def _parse_args() -> argparse.Namespace:
         default=None,
         help="Optional app.manifest path to keep assemblyIdentity version in sync (defaults to <repo-root>/app.manifest).",
     )
+    parser.add_argument(
+        "--version-file",
+        type=Path,
+        default=Path("device_monitor") / "_version_info.txt",
+        help="Destination path for the generated PyInstaller Windows version resource file.",
+    )
     return parser.parse_args()
 
 
@@ -206,6 +261,7 @@ def main() -> int:
         build_number_override=args.build_number,
     )
     write_build_info(args.output, info)
+    write_windows_version_info(args.version_file, info)
     manifest_path = args.manifest if args.manifest is not None else (repo_root / "app.manifest")
     sync_app_manifest_version(manifest_path, info.version)
     return 0

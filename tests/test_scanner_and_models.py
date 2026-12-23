@@ -338,6 +338,37 @@ Ethernet adapter USB Lab NIC:
         self.assertIsNone(parse_ping_latency_ms("Request timed out."))
         self.assertIsNone(parse_ping_latency_ms("Zeitüberschreitung der Anforderung."))
 
+    def test_windows_version_info_and_update_semver_comparison(self) -> None:
+        import importlib.util
+        from device_monitor.build_info import APP_DIR
+        from device_monitor.views.about_view import is_newer_version, parse_version_tuple
+
+        self.assertEqual(parse_version_tuple("v0.5.0"), (0, 5, 0))
+        self.assertEqual(parse_version_tuple("1.2.3-rc1"), (1, 2, 3))
+        self.assertTrue(is_newer_version("v0.6.0", "0.5.0"))
+        self.assertTrue(is_newer_version("1.0.0", "0.9.9"))
+        self.assertFalse(is_newer_version("v0.5.0", "0.5.0"))
+        self.assertFalse(is_newer_version("0.4.9", "0.5.0"))
+
+        gen_path = APP_DIR / "scripts" / "generate_build_info.py"
+        spec = importlib.util.spec_from_file_location("generate_build_info_vinfo", gen_path)
+        assert spec is not None and spec.loader is not None
+        gen_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen_mod)
+
+        info = gen_mod.BuildInfo(
+            version="0.5.0",
+            build_number="2026.12.23.1",
+            git_commit="abc1234",
+            is_dirty=False,
+            build_timestamp_utc="2026-12-23T20:00:00Z",
+        )
+        rendered = gen_mod.render_windows_version_info(info)
+        self.assertIn("VSVersionInfo(", rendered)
+        self.assertIn("filevers=(0, 5, 0, 0)", rendered)
+        self.assertIn("StringStruct('ProductName', 'Network Device Monitor')", rendered)
+        self.assertIn("StringStruct('OriginalFilename', 'DeviceMonitor.exe')", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()

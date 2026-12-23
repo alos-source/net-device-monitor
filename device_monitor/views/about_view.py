@@ -2,15 +2,42 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
+import threading
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
+import urllib.request
 import webbrowser
 
 from ..build_info import get_resource_dir
 
 REPO_URL = "https://github.com/alos-source/net-device-monitor"
+RELEASES_API_URL = "https://api.github.com/repos/alos-source/net-device-monitor/releases/latest"
+
+
+def parse_version_tuple(raw: str) -> tuple[int, ...]:
+    """Parse a version tag like 'v0.5.0' or '1.2.3-rc1' into an integer tuple."""
+    cleaned = (raw or "").strip().lstrip("vV")
+    core = cleaned.split("-", 1)[0].split("+", 1)[0]
+    parts: list[int] = []
+    for token in core.split("."):
+        if token.isdigit():
+            parts.append(int(token))
+        else:
+            break
+    return tuple(parts) if parts else (0,)
+
+
+def is_newer_version(latest: str, current: str) -> bool:
+    """Return True if `latest` represents a strictly higher SemVer than `current`."""
+    lat = list(parse_version_tuple(latest))
+    cur = list(parse_version_tuple(current))
+    max_len = max(len(lat), len(cur))
+    lat.extend([0] * (max_len - len(lat)))
+    cur.extend([0] * (max_len - len(cur)))
+    return tuple(lat) > tuple(cur)
 
 
 class AboutViewMixin:
@@ -111,6 +138,13 @@ class AboutViewMixin:
             style="Secondary.TButton",
             command=self._show_license_dialog,
         ).pack(side=tk.RIGHT, padx=(0, 8))
+        self.check_updates_btn = ttk.Button(
+            legal_row,
+            text=self._t("about.check_updates"),
+            style="Secondary.TButton",
+            command=self._check_for_updates_async,
+        )
+        self.check_updates_btn.pack(side=tk.RIGHT, padx=(0, 8))
 
         # Keyboard Shortcuts reference card
         sc_outer, sc_card = self._create_surface_card(
@@ -163,6 +197,58 @@ class AboutViewMixin:
 
     def _open_source_repo(self) -> None:
         webbrowser.open(REPO_URL)
+
+    def _check_for_updates_async(self) -> None:
+        if hasattr(self, "check_updates_btn"):
+            self.check_updates_btn.configure(
+                state=tk.DISABLED, text=self._t("about.checking_updates")
+            )
+
+        def worker() -> None:
+            try:
+                req = urllib.request.Request(
+                    RELEASES_API_URL,
+                    headers={"User-Agent": f"NetworkDeviceMonitor/{self.build_info.version}"},
+                )
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                tag = str(payload.get("tag_name", "")).strip()
+                html_url = str(payload.get("html_url") or f"{REPO_URL}/releases").strip()
+                self._run_on_ui(self._on_update_check_done, tag, html_url, None)
+            except Exception as exc:
+                self._run_on_ui(self._on_update_check_done, "", "", str(exc))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_update_check_done(
+        self, latest_tag: str, release_url: str, error: str | None
+    ) -> None:
+        if hasattr(self, "check_updates_btn") and self.check_updates_btn.winfo_exists():
+            self.check_updates_btn.configure(
+                state=tk.NORMAL, text=self._t("about.check_updates")
+            )
+        if error:
+            messagebox.showwarning(
+                self._t("about.update_title"),
+                self._t("about.update_error", err=error),
+                parent=self.root,
+            )
+            return
+        current = self.build_info.version
+        latest_clean = latest_tag.lstrip("vV")
+        if latest_clean and is_newer_version(latest_clean, current):
+            if messagebox.askyesno(
+                self._t("about.update_title"),
+                self._t("about.update_available", latest=latest_clean, current=current),
+                parent=self.root,
+            ):
+                webbrowser.open(release_url or f"{REPO_URL}/releases")
+        else:
+            messagebox.showinfo(
+                self._t("about.update_title"),
+                self._t("about.update_latest", current=current),
+                parent=self.root,
+            )
 
     def _read_license_text(self) -> str:
         license_path = get_resource_dir() / "LICENSE"

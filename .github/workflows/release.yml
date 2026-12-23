@@ -59,3 +59,5 @@ jobs:
           files: |
             dist/v*/DeviceMonitor-v*-win64.exe
             dist/v*/DeviceMonitor-v*-win64.exe.sha256
+            dist/v*/DeviceMonitor-v*-win64-portable.zip
+            dist/v*/DeviceMonitor-v*-win64-portable.zip.sha256

@@ -175,12 +175,43 @@ if ($PSCmdlet.ShouldProcess($artifactPath, "Package standalone Windows 11 execut
     $checksumLine = ("{0}  {1}" -f $hashObj.Hash.ToLowerInvariant(), $releaseFileName)
     Set-Content -LiteralPath $checksumPath -Value $checksumLine -Encoding ASCII
 
+    # Also build portable ZIP archive (DeviceMonitor.exe + LICENSE + README.md) + SHA-256
+    $portableZipName = ("DeviceMonitor-v{0}-win64-portable.zip" -f $version)
+    $portableZipPath = Join-Path -Path $releaseDir -ChildPath $portableZipName
+    $stagingDir = Join-Path -Path $releaseDir -ChildPath "_portable_staging"
+    if (Test-Path -LiteralPath $stagingDir) {
+        Remove-DirectorySafely -LiteralPath $stagingDir
+    }
+    New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
+    try {
+        Copy-Item -LiteralPath $artifactPath -Destination (Join-Path -Path $stagingDir -ChildPath "DeviceMonitor.exe") -Force
+        foreach ($docName in @("LICENSE", "README.md")) {
+            $docSrc = Join-Path -Path $repoRoot -ChildPath $docName
+            if (Test-Path -LiteralPath $docSrc) {
+                Copy-Item -LiteralPath $docSrc -Destination (Join-Path -Path $stagingDir -ChildPath $docName) -Force
+            }
+        }
+        if (Test-Path -LiteralPath $portableZipPath) {
+            Remove-Item -LiteralPath $portableZipPath -Force
+        }
+        Compress-Archive -Path (Join-Path -Path $stagingDir -ChildPath "*") -DestinationPath $portableZipPath -CompressionLevel Optimal
+    }
+    finally {
+        Remove-DirectorySafely -LiteralPath $stagingDir
+    }
+
+    $zipHashObj = Get-FileHash -LiteralPath $portableZipPath -Algorithm SHA256
+    $zipChecksumPath = Join-Path -Path $releaseDir -ChildPath ("{0}.sha256" -f $portableZipName)
+    Set-Content -LiteralPath $zipChecksumPath -Value ("{0}  {1}" -f $zipHashObj.Hash.ToLowerInvariant(), $portableZipName) -Encoding ASCII
+
     $artifactItem = Get-Item -LiteralPath $artifactPath
     [PSCustomObject]@{
         Version             = $version
         ArtifactPath        = $artifactItem.FullName
         ReleaseArtifactPath = $releaseArtifactPath
         ChecksumFile        = $checksumPath
+        PortableZipPath     = $portableZipPath
+        PortableZipChecksum = $zipChecksumPath
         Sha256              = $hashObj.Hash.ToLowerInvariant()
         SizeMB              = [Math]::Round($artifactItem.Length / 1MB, 2)
         BuildInfoFile       = $buildInfoOutput

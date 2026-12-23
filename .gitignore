@@ -26,6 +26,7 @@ device_monitor.log*
 
 # Auto-generated build metadata
 device_monitor/_build_info.py
+device_monitor/_version_info.txt
 
 # Scratch / IDE / OS files
 task.md
