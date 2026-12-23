@@ -78,6 +78,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "devices.filter_alerts": "Alerts",
         "devices.columns": "Columns",
         "devices.show_all_columns": "Show All Columns",
+        "devices.reset_column_order": "Reset Column Order",
         "devices.copy_row": "Copy Row",
         # KPI tiles
         "kpi.online": "Online",
@@ -344,6 +345,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "devices.filter_alerts": "Änderungen",
         "devices.columns": "Spalten",
         "devices.show_all_columns": "Alle Spalten anzeigen",
+        "devices.reset_column_order": "Spaltenreihenfolge zurücksetzen",
         "devices.copy_row": "Zeile kopieren",
         # KPI tiles
         "kpi.online": "Online",

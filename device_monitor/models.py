@@ -198,11 +198,13 @@ class AppSettings:
     window_maximized: bool = False
     nav_collapsed: bool = False
     hidden_columns: list[str] = field(default_factory=lambda: ["ping"])
+    column_order: list[str] = field(default_factory=list)
     history_search_query: str = ""
     history_type_filter: str = "ALL"
     history_sort_col: str = "time"
     history_sort_desc: bool = True
     history_hidden_columns: list[str] = field(default_factory=list)
+    history_column_order: list[str] = field(default_factory=list)
     environment: str = "Home"
     theme_mode: str = "System"
     language: str = "System"
@@ -239,10 +241,22 @@ class AppSettings:
             if isinstance(raw_hidden, list)
             else ["ping"]
         )
+        raw_col_order = data.get("column_order", [])
+        column_order = (
+            [str(c) for c in raw_col_order if str(c).strip()]
+            if isinstance(raw_col_order, list)
+            else []
+        )
         raw_hist_hidden = data.get("history_hidden_columns", [])
         history_hidden_columns = (
             [str(c) for c in raw_hist_hidden if str(c).strip()]
             if isinstance(raw_hist_hidden, list)
+            else []
+        )
+        raw_hist_order = data.get("history_column_order", [])
+        history_column_order = (
+            [str(c) for c in raw_hist_order if str(c).strip()]
+            if isinstance(raw_hist_order, list)
             else []
         )
         raw_env = str(data.get("environment", "Home") or "Home").strip().lower()
@@ -290,11 +304,13 @@ class AppSettings:
             window_maximized=bool(data.get("window_maximized", False)),
             nav_collapsed=bool(data.get("nav_collapsed", False)),
             hidden_columns=hidden_columns,
+            column_order=column_order,
             history_search_query=str(data.get("history_search_query", "")),
             history_type_filter=str(data.get("history_type_filter", "ALL") or "ALL"),
             history_sort_col=str(data.get("history_sort_col", "time") or "time"),
             history_sort_desc=bool(data.get("history_sort_desc", True)),
             history_hidden_columns=history_hidden_columns,
+            history_column_order=history_column_order,
             environment=environment,
             theme_mode=theme_mode,
             language=language,

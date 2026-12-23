@@ -110,6 +110,10 @@ class HistoryViewMixin:
             label=self._t("devices.show_all_columns"),
             command=self._show_all_history_columns,
         )
+        self.hist_columns_menu.add_command(
+            label=self._t("devices.reset_column_order"),
+            command=self._reset_history_column_order,
+        )
 
         ttk.Button(
             hist_filter_bar,
@@ -143,6 +147,10 @@ class HistoryViewMixin:
                 command=lambda c=col: self._sort_history_by_column(c),
             )
             self.hist_tree.column(col, width=width, minwidth=70, anchor=tk.W)
+        self._hist_column_order: list[str] = self._normalize_column_order(
+            self.db.settings.history_column_order, HISTORY_TABLE_COLUMNS
+        )
+        self._suppress_next_hist_sort = False
         self._update_history_headings()
         self._apply_visible_history_columns()
         self._apply_tree_tag_colors()
@@ -162,17 +170,42 @@ class HistoryViewMixin:
         self.hist_tree.bind("<Button-3>", self._on_hist_tree_right_click)
         self.hist_tree.bind("<Control-c>", lambda _e: self._copy_selected_history_row())
         self.hist_tree.bind("<Control-C>", lambda _e: self._copy_selected_history_row())
+        self._attach_column_drag_reorder(
+            self.hist_tree,
+            move_callback=self._move_history_column,
+            suppress_attr="_suppress_next_hist_sort",
+        )
 
 
     def _apply_visible_history_columns(self) -> None:
-        visible = [
-            col for col, _, _ in HISTORY_TABLE_COLUMNS if self._hist_column_vars[col].get()
-        ]
+        order = self._normalize_column_order(
+            getattr(self, "_hist_column_order", []), HISTORY_TABLE_COLUMNS
+        )
+        self._hist_column_order = order
+        visible = [col for col in order if self._hist_column_vars[col].get()]
         if not visible:
-            first_col = HISTORY_TABLE_COLUMNS[0][0]
+            first_col = order[0]
             self._hist_column_vars[first_col].set(True)
             visible = [first_col]
         self.hist_tree.configure(displaycolumns=visible)
+
+
+    def _move_history_column(self, src_col: str, dst_col: str) -> None:
+        if src_col == dst_col or src_col not in self._hist_column_order or dst_col not in self._hist_column_order:
+            return
+        self._hist_column_order.remove(src_col)
+        dst_idx = self._hist_column_order.index(dst_col)
+        self._hist_column_order.insert(dst_idx, src_col)
+        self._apply_visible_history_columns()
+        self.db.settings.history_column_order = list(self._hist_column_order)
+        self.db.save()
+
+
+    def _reset_history_column_order(self) -> None:
+        self._hist_column_order = [col for col, _, _ in HISTORY_TABLE_COLUMNS]
+        self._apply_visible_history_columns()
+        self.db.settings.history_column_order = []
+        self.db.save()
 
 
     def _toggle_history_column_visibility(self, col: str) -> None:
@@ -262,6 +295,9 @@ class HistoryViewMixin:
 
 
     def _sort_history_by_column(self, col: str) -> None:
+        if getattr(self, "_suppress_next_hist_sort", False):
+            self._suppress_next_hist_sort = False
+            return
         if self._hist_sort_col == col:
             self._hist_sort_desc = not self._hist_sort_desc
         else:

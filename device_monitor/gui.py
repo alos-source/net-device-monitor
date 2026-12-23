@@ -862,6 +862,9 @@ class DeviceMonitorApp(
             hidden_set.clear()
         for col, _, _ in DEVICE_TABLE_COLUMNS:
             self._column_vars[col].set(col not in hidden_set)
+        self._column_order = self._normalize_column_order(
+            s.column_order, DEVICE_TABLE_COLUMNS
+        )
         self._apply_visible_columns()
 
         self.hist_search_var.set(s.history_search_query)
@@ -873,6 +876,9 @@ class DeviceMonitorApp(
             hist_hidden_set.clear()
         for col, _, _ in HISTORY_TABLE_COLUMNS:
             self._hist_column_vars[col].set(col not in hist_hidden_set)
+        self._hist_column_order = self._normalize_column_order(
+            s.history_column_order, HISTORY_TABLE_COLUMNS
+        )
         self._update_history_headings()
         self._apply_visible_history_columns()
 
@@ -991,6 +997,89 @@ class DeviceMonitorApp(
     # Table Population & Sorting
     # ------------------------------------------------------------------
 
+
+    @staticmethod
+    def _normalize_column_order(
+        saved_order: list[str], columns_meta: list[tuple[str, str, int]]
+    ) -> list[str]:
+        default_cols = [col for col, _, _ in columns_meta]
+        valid = set(default_cols)
+        result: list[str] = []
+        for col in saved_order or []:
+            if col in valid and col not in result:
+                result.append(col)
+        for col in default_cols:
+            if col not in result:
+                result.append(col)
+        return result
+
+    def _attach_column_drag_reorder(
+        self,
+        tree: ttk.Treeview,
+        move_callback,
+        suppress_attr: str,
+    ) -> None:
+        """Enable drag-and-drop column heading reordering without interfering with sort or resize."""
+        state: dict[str, object] = {
+            "src_col": None,
+            "start_x": 0,
+            "dragging": False,
+        }
+
+        def _col_id_at_x(x: int) -> str | None:
+            col_ref = tree.identify_column(x)
+            if not col_ref or not col_ref.startswith("#"):
+                return None
+            try:
+                vis_idx = int(col_ref[1:]) - 1
+            except ValueError:
+                return None
+            raw_display = tree.cget("displaycolumns")
+            if raw_display == ("#all",) or raw_display == "#all" or not raw_display:
+                cols = list(tree.cget("columns"))
+            else:
+                cols = [str(c) for c in raw_display]
+            if 0 <= vis_idx < len(cols):
+                return str(cols[vis_idx])
+            return None
+
+        def on_press(event: tk.Event) -> None:
+            if tree.identify_region(event.x, event.y) != "heading":
+                state["src_col"] = None
+                state["dragging"] = False
+                return
+            state["src_col"] = _col_id_at_x(event.x)
+            state["start_x"] = event.x
+            state["dragging"] = False
+
+        def on_motion(event: tk.Event) -> None:
+            if not state["src_col"]:
+                return
+            if not state["dragging"] and abs(event.x - int(state["start_x"])) > 8:  # type: ignore[arg-type]
+                state["dragging"] = True
+                try:
+                    tree.configure(cursor="fleur")
+                except Exception:
+                    pass
+
+        def on_release(event: tk.Event) -> None:
+            src_col = state["src_col"]
+            was_dragging = bool(state["dragging"])
+            state["src_col"] = None
+            state["dragging"] = False
+            if was_dragging:
+                try:
+                    tree.configure(cursor="")
+                except Exception:
+                    pass
+                dst_col = _col_id_at_x(event.x)
+                if src_col and dst_col and src_col != dst_col:
+                    setattr(self, suppress_attr, True)
+                    move_callback(str(src_col), str(dst_col))
+
+        tree.bind("<ButtonPress-1>", on_press, add="+")
+        tree.bind("<B1-Motion>", on_motion, add="+")
+        tree.bind("<ButtonRelease-1>", on_release, add="+")
 
     def _get_visible_column_info(
         self, tree: ttk.Treeview, columns_meta: list[tuple[str, str, int]]
@@ -1433,6 +1522,8 @@ class DeviceMonitorApp(
         self.db.settings.hidden_columns = [
             c for c, _, _ in DEVICE_TABLE_COLUMNS if not self._column_vars[c].get()
         ]
+        if hasattr(self, "_column_order"):
+            self.db.settings.column_order = list(self._column_order)
         self.db.settings.history_search_query = self.hist_search_var.get()
         self.db.settings.history_type_filter = self.hist_type_var.get() or "ALL"
         self.db.settings.history_sort_col = self._hist_sort_col
@@ -1440,6 +1531,8 @@ class DeviceMonitorApp(
         self.db.settings.history_hidden_columns = [
             c for c, _, _ in HISTORY_TABLE_COLUMNS if not self._hist_column_vars[c].get()
         ]
+        if hasattr(self, "_hist_column_order"):
+            self.db.settings.history_column_order = list(self._hist_column_order)
         if hasattr(self, "env_var"):
             self.db.settings.environment = normalize_environment(self.env_var.get())
         if hasattr(self, "theme_var"):

@@ -189,6 +189,10 @@ class DevicesViewMixin:
             label=self._t("devices.show_all_columns"),
             command=self._show_all_columns,
         )
+        self.columns_menu.add_command(
+            label=self._t("devices.reset_column_order"),
+            command=self._reset_column_order,
+        )
 
         # Row 3: Horizontal PanedWindow (Device Table + Inspector)
         paned = ttk.PanedWindow(view, orient=tk.HORIZONTAL)
@@ -213,6 +217,10 @@ class DevicesViewMixin:
                 command=lambda c=col: self._sort_by_column(c),
             )
             self.tree.column(col, width=width, minwidth=65, anchor=tk.W)
+        self._column_order: list[str] = self._normalize_column_order(
+            self.db.settings.column_order, DEVICE_TABLE_COLUMNS
+        )
+        self._suppress_next_sort = False
         self._apply_visible_columns()
         self._apply_tree_tag_colors()
 
@@ -237,6 +245,11 @@ class DevicesViewMixin:
         self.tree.bind("<Button-3>", self._on_tree_right_click)
         self.tree.bind("<Control-c>", lambda _e: self._copy_selected_device_row())
         self.tree.bind("<Control-C>", lambda _e: self._copy_selected_device_row())
+        self._attach_column_drag_reorder(
+            self.tree,
+            move_callback=self._move_device_column,
+            suppress_attr="_suppress_next_sort",
+        )
 
         # Right Pane: Selected Device Inspector & Quick Web Access (Elevated Surface Cards)
         inspector_frame = ttk.Frame(paned, padding=(12, 0, 0, 0))
@@ -581,14 +594,34 @@ class DevicesViewMixin:
 
 
     def _apply_visible_columns(self) -> None:
-        visible = [
-            col for col, _, _ in DEVICE_TABLE_COLUMNS if self._column_vars[col].get()
-        ]
+        order = self._normalize_column_order(
+            getattr(self, "_column_order", []), DEVICE_TABLE_COLUMNS
+        )
+        self._column_order = order
+        visible = [col for col in order if self._column_vars[col].get()]
         if not visible:
-            first_col = DEVICE_TABLE_COLUMNS[0][0]
+            first_col = order[0]
             self._column_vars[first_col].set(True)
             visible = [first_col]
         self.tree.configure(displaycolumns=visible)
+
+
+    def _move_device_column(self, src_col: str, dst_col: str) -> None:
+        if src_col == dst_col or src_col not in self._column_order or dst_col not in self._column_order:
+            return
+        self._column_order.remove(src_col)
+        dst_idx = self._column_order.index(dst_col)
+        self._column_order.insert(dst_idx, src_col)
+        self._apply_visible_columns()
+        self.db.settings.column_order = list(self._column_order)
+        self.db.save()
+
+
+    def _reset_column_order(self) -> None:
+        self._column_order = [col for col, _, _ in DEVICE_TABLE_COLUMNS]
+        self._apply_visible_columns()
+        self.db.settings.column_order = []
+        self.db.save()
 
 
     def _toggle_column_visibility(self, col: str) -> None:
@@ -617,6 +650,9 @@ class DevicesViewMixin:
 
 
     def _sort_by_column(self, col: str) -> None:
+        if getattr(self, "_suppress_next_sort", False):
+            self._suppress_next_sort = False
+            return
         if self._sort_col == col:
             self._sort_desc = not self._sort_desc
         else:

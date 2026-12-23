@@ -880,6 +880,44 @@ class TestGui(unittest.TestCase):
             self.assertEqual(app.edit_latency_label.cget("style"), "CardMuted.TLabel")
             app._on_close()
 
+    def test_column_drag_and_drop_reorder_and_persistence(self) -> None:
+        import tkinter as tk
+        from device_monitor.gui import DeviceMonitorApp
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "col_order.json"
+            db1 = DeviceDatabase(db_path)
+            root1 = tk.Tk()
+            root1.withdraw()
+            app1 = DeviceMonitorApp(root1, db1)
+
+            # Move 'ip' before 'status'
+            app1._move_device_column("ip", "status")
+            self.assertEqual(app1.tree["displaycolumns"][0], "ip")
+            self.assertEqual(app1.tree["displaycolumns"][1], "status")
+
+            # Suppress-next-sort flag prevents accidental sort toggle right after drop
+            prev_sort = (app1._sort_col, app1._sort_desc)
+            app1._suppress_next_sort = True
+            app1._sort_by_column("ip")
+            self.assertEqual((app1._sort_col, app1._sort_desc), prev_sort)
+            self.assertFalse(app1._suppress_next_sort)
+
+            app1._on_close()
+
+            # Reopen and verify custom column order persisted
+            db2 = DeviceDatabase(db_path)
+            root2 = tk.Tk()
+            root2.withdraw()
+            app2 = DeviceMonitorApp(root2, db2)
+            self.assertEqual(app2.tree["displaycolumns"][0], "ip")
+            self.assertEqual(app2.tree["displaycolumns"][1], "status")
+
+            # Reset Column Order restores default order
+            app2._reset_column_order()
+            self.assertEqual(app2.tree["displaycolumns"][0], "status")
+            app2._on_close()
+
 
 if __name__ == "__main__":
     unittest.main()
