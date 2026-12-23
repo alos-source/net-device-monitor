@@ -10,19 +10,21 @@ A native Windows 11 desktop application built with Python & `uv` to discover, ca
   - Collapsible left navigation rail with active accent indicator, elevated surface cards, clickable KPI stat tiles (`Online`, `Saved`, `Offline`, `Alerts`, `DHCP Server`), and calm zebra-striped tables.
   - **System / Light / Dark Mode** with automatic Windows 11 theme detection and native dark titlebar.
   - **Multilingual UI (`System` / `English` / `Deutsch`)** with automatic Windows 11 display language detection and instant live switching without restart.
+  - **Keyboard Shortcuts**: `F5` (Scan), `Shift+F5` (Rescan selected), `Ctrl+F` (Filter), `Ctrl+N` (New Device), `Ctrl+S` (Save), `Esc` (Cancel scan / clear filter), and `Ctrl+1..4` (Switch views).
   - Per-Monitor V2 High-DPI scaling (`app.manifest` + runtime DPI awareness).
-- **Isolated Network Environments (`Home`, `Lab`, `Office`, `Temporary`)**:
-  - Switch live from **Settings** or by clicking the `[Home]` badge in the status bar.
-  - Each regular environment stores its own device database, change history, subnet, ports, filters, and scan settings under `%LocalAppData%\DeviceMonitor\` (`devices.json`, `devices_lab.json`, `devices_office.json`, `profile.json`, and rotating `device_monitor.log`).
+- **Configurable Network Environments (`Home`, `Lab`, `Office`, custom profiles, & `Temporary`)**:
+  - Add, rename, or delete custom network environments in **Settings** (persisted in `profile.json` without moving existing database files), or switch live via the `[Home]` badge in the status bar.
+  - Each regular environment stores its own device database, change history, subnet, ports, and scan settings under `%LocalAppData%\DeviceMonitor\` (`devices.json`, `devices_<env>.json`, `profile.json`, and rotating `device_monitor.log`), while Theme, Language, and Toast Notifications are shared globally.
+  - **Cross-Environment MAC Recognition & Sightings**: Roaming saved devices discovered in another environment (including `Temporary`) automatically carry over their Name, Notes, and `Personal / Mobile` flag, and **Device Details** displays read-only **Seen in:** (`first_seen → last_seen`) timestamps across environments.
   - **`Temporary` mode** runs purely in memory for ad-hoc scans on guest/other networks—always starts empty, clears on close, and never alters your regular environments.
-  - Includes a **Smart Subnet Mismatch Guardrail** (warns before mixing a different subnet into a populated environment and offers to switch to `Temporary`), startup hints when connected to another environment's subnet, and a one-click **Cleanup Environment** option in Settings.
+  - Includes a **Smart Subnet Mismatch Guardrail** (warns before mixing a different subnet into a populated environment and offers to switch to `Temporary`), startup hints when connected to another environment's subnet, **Prune Offline Unsaved** (removes stale offline discovered entries / rotated random MACs while keeping saved devices), and **Clear All Devices** in Settings.
 - **MAC-Based Device Catalog**:
-  - Uniquely identifies devices by normalized MAC address (`AA:BB:CC:DD:EE:FF`) with OUI manufacturer lookup (`mac_vendors.json`), custom **Device Name**, fixed **Location** (or **Personal / Mobile** flag), and **Notes**.
-  - Supports **CSV & JSON Import / Export**, column visibility toggling, sorting, and one-click row/cell copy.
-- **Non-Blocking Multi-NIC Network, Port & DHCP Discovery**:
+  - Uniquely identifies devices by normalized MAC address (`AA:BB:CC:DD:EE:FF`) with OUI manufacturer lookup (`mac_vendors.json`), IEEE 802 randomized-MAC detection, custom **Device Name**, fixed **Location** (or **Personal / Mobile** flag), and **Notes**.
+  - Supports **CSV & JSON Import / Export** (including German Excel semicolon CSVs with localized headers and environment-scoped default filenames), column visibility toggling (including an optional sortable **Ping** column), sorting, and one-click row/cell copy.
+- **Non-Blocking Multi-NIC Network, Port, Latency & DHCP Discovery**:
   - Editable **Subnet** dropdown pre-populated with all detected local IPv4 adapters (physical LANs first) and automatic subnet-to-NIC binding for Wake-on-LAN and DHCP broadcasts.
-  - Concurrent ping sweep, locale-independent Windows ARP lookup, customizable TCP port scan, single-device **Rescan**, and active/rogue **DHCP server detection** with progress bar and **Cancel** support.
-  - One-click launch for HTTP, HTTPS, RDP (`mstsc.exe`), and SSH for online devices; **Last seen online** timestamp and **Wake-on-LAN (WoL)** for offline devices.
+  - Concurrent ping sweep with automatic **Ping Latency (ms)** measurement, locale-independent Windows ARP lookup, customizable TCP port scan, single-device **Rescan**, **Quick Ping**, right-click **Continuous Ping (`ping -t`)**, and active/rogue **DHCP server detection** with progress bar and **Cancel** support.
+  - One-click launch for HTTP, HTTPS, RDP (`mstsc.exe`), and SSH for online devices; **Last seen online** timestamp and **Wake-on-LAN (WoL)** (with automatic notice for randomized MACs) for offline devices.
 - **Change Detection & Native Notifications**:
   - Tracks IP changes, open-port changes, online/offline transitions, new devices, and DHCP server changes/conflicts in a filterable **History** view with **Windows 11 Toast Notifications** and optional **Auto-Scan**.
 
@@ -54,6 +56,7 @@ Preview build actions without modifying files:
 .\build.ps1 -Clean -WhatIf
 ```
 
-### Automated GitHub Releases
+### Automated CI & GitHub Releases
 
-Pushing a version tag (e.g. `git push origin v0.4.0`) triggers [release.yml](.github/workflows/release.yml), which runs the full test suite, builds and smoke-tests `DeviceMonitor.exe` on `windows-latest`, and publishes `DeviceMonitor-v<version>-win64.exe` + `DeviceMonitor-v<version>-win64.exe.sha256` as a GitHub Release with auto-generated release notes.
+- Pushing to `master` or opening a pull request runs [ci.yml](.github/workflows/ci.yml) on `windows-latest` to execute the full unit test suite automatically.
+- Pushing a version tag (e.g. `git push origin v0.5.0`) triggers [release.yml](.github/workflows/release.yml), which runs the full test suite, builds and smoke-tests `DeviceMonitor.exe` on `windows-latest`, and publishes `DeviceMonitor-v<version>-win64.exe` + `DeviceMonitor-v<version>-win64.exe.sha256` as a GitHub Release with auto-generated release notes.
