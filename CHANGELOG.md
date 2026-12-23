@@ -2,6 +2,11 @@
 
 All notable changes to **Network Device Monitor** are documented in this file.
 
+## [0.5.2] - 2026-12-23
+
+### Changed
+- Switched Windows PyInstaller packaging from self-extracting `--onefile` to fast-starting `--onedir` portable ZIP (`DeviceMonitor-v0.5.2-win64-portable.zip`) to improve startup speed and reduce antivirus false positives.
+
 ## [0.5.1] - 2026-12-23
 
 ### Added

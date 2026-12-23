@@ -53,7 +53,7 @@ uv run python -m unittest discover -s tests -v
 
 ## Building & Releasing the Standalone Windows 11 Executable
 
-Generate deterministic build metadata (`device_monitor/_build_info.py`) and package `dist\DeviceMonitor.exe` plus a versioned release folder `dist\v<version>\` containing `DeviceMonitor-v<version>-win64.exe` and `DeviceMonitor-v<version>-win64.exe.sha256`:
+Generate deterministic build metadata (`device_monitor/_build_info.py`, `device_monitor/_version_info.txt`) and package the portable `--onedir` bundle (`dist\DeviceMonitor\DeviceMonitor.exe`) into `dist\v<version>\DeviceMonitor-v<version>-win64-portable.zip` + `.sha256`:
 
 ```powershell
 .\build.ps1 -Clean
@@ -68,7 +68,7 @@ Preview build actions without modifying files:
 ### Automated CI & GitHub Releases
 
 - Pushing to `master` or opening a pull request runs [ci.yml](.github/workflows/ci.yml) on `windows-latest` to execute the full unit test suite automatically.
-- Pushing a version tag (e.g. `git push origin v0.5.0`) triggers [release.yml](.github/workflows/release.yml), which runs the full test suite, builds and smoke-tests `DeviceMonitor.exe` on `windows-latest`, and publishes `DeviceMonitor-v<version>-win64.exe`, `DeviceMonitor-v<version>-win64-portable.zip`, and their `.sha256` checksums as a GitHub Release with auto-generated release notes.
+- Pushing a version tag (e.g. `git push origin v0.5.2`) triggers [release.yml](.github/workflows/release.yml), which runs the full test suite, builds and smoke-tests the portable `--onedir` bundle on `windows-latest`, and publishes `DeviceMonitor-v<version>-win64-portable.zip` + `DeviceMonitor-v<version>-win64-portable.zip.sha256` as a GitHub Release with auto-generated release notes.
 
 ## License
 

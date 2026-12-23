@@ -94,7 +94,8 @@ $buildInfoOutput = Join-Path -Path $repoRoot -ChildPath (Join-Path -Path "device
 $specPath = Join-Path -Path $repoRoot -ChildPath "device_monitor.spec"
 $buildDir = Join-Path -Path $repoRoot -ChildPath "build"
 $distDir = Join-Path -Path $repoRoot -ChildPath "dist"
-$artifactPath = Join-Path -Path $distDir -ChildPath "DeviceMonitor.exe"
+$bundleDir = Join-Path -Path $distDir -ChildPath "DeviceMonitor"
+$artifactPath = Join-Path -Path $bundleDir -ChildPath "DeviceMonitor.exe"
 
 if (-not (Test-Path -LiteralPath $generatorScript)) {
     throw ("Build metadata generator not found: {0}" -f $generatorScript)
@@ -165,17 +166,7 @@ if ($PSCmdlet.ShouldProcess($artifactPath, "Package standalone Windows 11 execut
         New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
     }
 
-    $releaseFileName = ("DeviceMonitor-v{0}-win64.exe" -f $version)
-    $releaseArtifactPath = Join-Path -Path $releaseDir -ChildPath $releaseFileName
-    Copy-Item -LiteralPath $artifactPath -Destination $releaseArtifactPath -Force
-
-    $hashObj = Get-FileHash -LiteralPath $releaseArtifactPath -Algorithm SHA256
-    $checksumFileName = ("{0}.sha256" -f $releaseFileName)
-    $checksumPath = Join-Path -Path $releaseDir -ChildPath $checksumFileName
-    $checksumLine = ("{0}  {1}" -f $hashObj.Hash.ToLowerInvariant(), $releaseFileName)
-    Set-Content -LiteralPath $checksumPath -Value $checksumLine -Encoding ASCII
-
-    # Also build portable ZIP archive (DeviceMonitor.exe + LICENSE + README.md) + SHA-256
+    # Build portable ZIP archive from the --onedir bundle (+ LICENSE & README.md) + SHA-256
     $portableZipName = ("DeviceMonitor-v{0}-win64-portable.zip" -f $version)
     $portableZipPath = Join-Path -Path $releaseDir -ChildPath $portableZipName
     $stagingDir = Join-Path -Path $releaseDir -ChildPath "_portable_staging"
@@ -184,7 +175,7 @@ if ($PSCmdlet.ShouldProcess($artifactPath, "Package standalone Windows 11 execut
     }
     New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
     try {
-        Copy-Item -LiteralPath $artifactPath -Destination (Join-Path -Path $stagingDir -ChildPath "DeviceMonitor.exe") -Force
+        Copy-Item -Path (Join-Path -Path $bundleDir -ChildPath "*") -Destination $stagingDir -Recurse -Force
         foreach ($docName in @("LICENSE", "README.md")) {
             $docSrc = Join-Path -Path $repoRoot -ChildPath $docName
             if (Test-Path -LiteralPath $docSrc) {
@@ -204,16 +195,14 @@ if ($PSCmdlet.ShouldProcess($artifactPath, "Package standalone Windows 11 execut
     $zipChecksumPath = Join-Path -Path $releaseDir -ChildPath ("{0}.sha256" -f $portableZipName)
     Set-Content -LiteralPath $zipChecksumPath -Value ("{0}  {1}" -f $zipHashObj.Hash.ToLowerInvariant(), $portableZipName) -Encoding ASCII
 
-    $artifactItem = Get-Item -LiteralPath $artifactPath
+    $zipItem = Get-Item -LiteralPath $portableZipPath
     [PSCustomObject]@{
         Version             = $version
-        ArtifactPath        = $artifactItem.FullName
-        ReleaseArtifactPath = $releaseArtifactPath
-        ChecksumFile        = $checksumPath
+        ArtifactPath        = (Get-Item -LiteralPath $artifactPath).FullName
         PortableZipPath     = $portableZipPath
         PortableZipChecksum = $zipChecksumPath
-        Sha256              = $hashObj.Hash.ToLowerInvariant()
-        SizeMB              = [Math]::Round($artifactItem.Length / 1MB, 2)
+        Sha256              = $zipHashObj.Hash.ToLowerInvariant()
+        SizeMB              = [Math]::Round($zipItem.Length / 1MB, 2)
         BuildInfoFile       = $buildInfoOutput
         Skipped             = $false
     }

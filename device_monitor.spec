@@ -44,16 +44,13 @@ version_file_path = PROJECT_ROOT / "device_monitor" / "_version_info.txt"
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name="DeviceMonitor",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    upx_exclude=[],
-    runtime_tmpdir=None,
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -63,4 +60,14 @@ exe = EXE(
     icon=str(PROJECT_ROOT / "assets" / "app_icon.ico"),
     manifest=str(PROJECT_ROOT / "app.manifest"),
     version=str(version_file_path) if version_file_path.is_file() else None,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="DeviceMonitor",
 )
