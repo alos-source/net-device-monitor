@@ -27,7 +27,7 @@ jobs:
         shell: pwsh
         run: |
           uv python install 3.12
-          uv sync
+          uv sync --locked
 
       - name: Run unit tests
         shell: pwsh
