@@ -2,6 +2,20 @@
 
 All notable changes to **Network Device Monitor** are documented in this file.
 
+## [0.6.0] - 2026-12-24
+
+### Added
+- **Clean Portable ZIP Root (Native Win32 Launcher)**: Compiled a tiny statically linked Win32 `DeviceMonitor.exe` launcher (`scripts/launcher.c` / `scripts/launcher.rc`) that lives alongside `README.md` and `LICENSE` in the ZIP root while keeping all Nuitka `.dll`/`.pyd` runtime files neatly tucked inside `app\`.
+- **Responsive Small-Window Layout (`820 × 600` & Half-Screen Snap)**:
+  - Lowered minimum window size from `1024 × 680` to `820 × 600`.
+  - Added a collapsible, vertically scrollable **Device Details** inspector (`Details ▸` / `Ctrl+D`, persisted across sessions, auto-opening on **+ New Device**) that automatically stacks below the device table at full width on narrow windows (`< 980` logical px).
+  - Auto-collapses the left navigation rail below `1100` logical px (restoring the user's expanded preference when widened) and adds vertical scrolling + responsive control wrapping across **Settings**, **About**, and **History**.
+- **UI/UX Polish**:
+  - Theme-aware hover tooltips with keyboard shortcuts on the navigation rail and primary toolbar controls.
+  - Guided empty states with one-click **Scan Network** / **Clear Filters** actions in **Devices** and **History**.
+  - Inline `✕` clear buttons on search boxes, filtered row counter (`X of Y`) in **Devices**, unsaved-changes highlight (`Save •`) in **Device Details**, and inline `✓` micro-feedback on **Copy** buttons.
+- **Documentation & Social Preview Tooling**: Rewrote `README.md` for end-users, moved developer/CI instructions into `DEVELOPMENT.md`, and added a reusable PEP 723 social preview generator (`scripts/generate_social_preview.py`).
+
 ## [0.5.3] - 2026-12-23
 
 ### Changed

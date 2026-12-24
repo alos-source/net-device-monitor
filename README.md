@@ -47,6 +47,7 @@ A lightweight, **100% local** Windows 11 desktop app to discover, organize, and 
 | `Ctrl+F` | Focus search / filter box |
 | `Ctrl+N` | New device form |
 | `Ctrl+S` | Save device details |
+| `Ctrl+D` | Toggle Device Details panel |
 | `Esc` | Cancel active scan or clear filter |
 | `Ctrl+1` … `Ctrl+4` | Switch views (Devices, History, Settings, About) |
 
