@@ -1,0 +1,42 @@
+#include <winver.h>
+
+#define DM_STR_HELPER(x) #x
+#define DM_STR(x) DM_STR_HELPER(x)
+
+#ifndef APP_VER_CSV
+#define APP_VER_CSV 0,5,3,0
+#endif
+#ifndef APP_VER_RAW
+#define APP_VER_RAW 0.5.3.0
+#endif
+
+1 ICON "app_icon.ico"
+
+1 VERSIONINFO
+FILEVERSION APP_VER_CSV
+PRODUCTVERSION APP_VER_CSV
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "alos-source"
+      VALUE "FileDescription", "Network Device Monitor Launcher"
+      VALUE "FileVersion", DM_STR(APP_VER_RAW)
+      VALUE "InternalName", "DeviceMonitor"
+      VALUE "LegalCopyright", "Copyright (c) 2026 alos-source (MIT License)"
+      VALUE "OriginalFilename", "DeviceMonitor.exe"
+      VALUE "ProductName", "Network Device Monitor"
+      VALUE "ProductVersion", DM_STR(APP_VER_RAW)
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

@@ -56,6 +56,111 @@ function Format-NativeOption {
     return ('{0}={1}' -f $Flag, $Value)
 }
 
+function Build-PortableLauncher {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RepoRoot,
+
+        [Parameter(Mandatory = $true)]
+        [string]$OutputExe,
+
+        [Parameter(Mandatory = $true)]
+        [string]$WinFileVersion
+    )
+
+    $launcherC = Join-Path -Path $RepoRoot -ChildPath (Join-Path -Path "scripts" -ChildPath "launcher.c")
+    $launcherRc = Join-Path -Path $RepoRoot -ChildPath (Join-Path -Path "scripts" -ChildPath "launcher.rc")
+    if (-not (Test-Path -LiteralPath $launcherC) -or -not (Test-Path -LiteralPath $launcherRc)) {
+        return $false
+    }
+
+    $verCsv = ($WinFileVersion -replace '\.', ',')
+    $workDir = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ("dm_launcher_" + [System.Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $workDir -Force | Out-Null
+    try {
+        # 1. Prefer MSVC (preinstalled on GitHub Actions windows-latest)
+        $vswhere = Join-Path -Path ${env:ProgramFiles(x86)} -ChildPath "Microsoft Visual Studio\Installer\vswhere.exe"
+        $vcvars = $null
+        if ($vswhere -and (Test-Path -LiteralPath $vswhere)) {
+            $vsPath = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null | Select-Object -First 1)
+            if ($vsPath) {
+                $candidate = Join-Path -Path $vsPath -ChildPath "VC\Auxiliary\Build\vcvars64.bat"
+                if (Test-Path -LiteralPath $candidate) {
+                    $vcvars = $candidate
+                }
+            }
+        }
+
+        $assetsDir = Join-Path -Path $RepoRoot -ChildPath "assets"
+
+        if ($vcvars) {
+            Write-Information "Compiling native portable launcher via MSVC..." -InformationAction Continue
+            $resFile = Join-Path -Path $workDir -ChildPath "launcher.res"
+            $objFile = Join-Path -Path $workDir -ChildPath "launcher.obj"
+            $batchFile = Join-Path -Path $workDir -ChildPath "build_launcher.cmd"
+            $batchContent = @(
+                "@echo off",
+                ('call "{0}" >nul || exit /b 1' -f $vcvars),
+                ('rc /nologo /i "{0}" /d APP_VER_CSV={1} /d APP_VER_RAW={2} /fo "{3}" "{4}" || exit /b 1' -f $assetsDir, $verCsv, $WinFileVersion, $resFile, $launcherRc),
+                ('cl /nologo /O2 /MT /W3 /Fo"{0}" /Fe"{1}" "{2}" "{3}" user32.lib /link /SUBSYSTEM:WINDOWS || exit /b 1' -f $objFile, $OutputExe, $launcherC, $resFile)
+            ) -join "`r`n"
+            Set-Content -LiteralPath $batchFile -Value $batchContent -Encoding Ascii
+            & cmd.exe /c $batchFile
+            if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $OutputExe)) {
+                return $true
+            }
+            throw ("MSVC launcher compilation failed with exit code {0}." -f $LASTEXITCODE)
+        }
+
+        # 2. Fallback: MinGW64 gcc/windres (from PATH or Nuitka download cache)
+        $gccCmd = Get-Command gcc.exe -ErrorAction SilentlyContinue
+        $windresCmd = Get-Command windres.exe -ErrorAction SilentlyContinue
+        if ($null -eq $gccCmd -or $null -eq $windresCmd) {
+            $nuitkaGccCache = Join-Path -Path $env:LOCALAPPDATA -ChildPath "Nuitka\Nuitka\Cache\downloads\gcc"
+            if (Test-Path -LiteralPath $nuitkaGccCache) {
+                $foundGcc = Get-ChildItem -LiteralPath $nuitkaGccCache -Filter "gcc.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($foundGcc) {
+                    $binDir = $foundGcc.DirectoryName
+                    $gccPath = $foundGcc.FullName
+                    $windresPath = Join-Path -Path $binDir -ChildPath "windres.exe"
+                    if (Test-Path -LiteralPath $windresPath) {
+                        $gccCmd = [PSCustomObject]@{ Source = $gccPath }
+                        $windresCmd = [PSCustomObject]@{ Source = $windresPath }
+                    }
+                }
+            }
+        }
+
+        if ($null -ne $gccCmd -and $null -ne $windresCmd) {
+            Write-Information "Compiling native portable launcher via MinGW64..." -InformationAction Continue
+            $resObj = Join-Path -Path $workDir -ChildPath "launcher_res.o"
+            Invoke-NativeCommand -FilePath $windresCmd.Source -Arguments @(
+                "-I", $assetsDir,
+                ("-DAPP_VER_CSV={0}" -f $verCsv),
+                ("-DAPP_VER_RAW={0}" -f $WinFileVersion),
+                "-i", $launcherRc,
+                "-o", $resObj
+            )
+            Invoke-NativeCommand -FilePath $gccCmd.Source -Arguments @(
+                "-O2", "-mwindows", "-municode",
+                $launcherC, $resObj,
+                "-o", $OutputExe,
+                "-luser32"
+            )
+            return (Test-Path -LiteralPath $OutputExe)
+        }
+
+        Write-Warning "No C compiler (MSVC/MinGW64) found for portable launcher; packaging flat Nuitka layout."
+        return $false
+    }
+    finally {
+        if (Test-Path -LiteralPath $workDir) {
+            Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 function Invoke-NativeCommand {
     [CmdletBinding()]
     param(
@@ -230,7 +335,8 @@ if ($PSCmdlet.ShouldProcess($artifactPath, ("Package standalone Windows 11 bundl
         New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
     }
 
-    # Build portable ZIP archive from the --onedir bundle (+ LICENSE & README.md) + SHA-256
+    # Build portable ZIP archive (+ LICENSE & README.md) + SHA-256
+    # For Nuitka builds, place runtime files neatly in .\app\ with a tiny native DeviceMonitor.exe launcher in root.
     $portableZipName = ("DeviceMonitor-v{0}-win64-portable.zip" -f $version)
     $portableZipPath = Join-Path -Path $releaseDir -ChildPath $portableZipName
     $stagingDir = Join-Path -Path $releaseDir -ChildPath "_portable_staging"
@@ -239,7 +345,19 @@ if ($PSCmdlet.ShouldProcess($artifactPath, ("Package standalone Windows 11 bundl
     }
     New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
     try {
-        Copy-Item -Path (Join-Path -Path $bundleDir -ChildPath "*") -Destination $stagingDir -Recurse -Force
+        $usedLauncher = $false
+        if ($Packager -eq "Nuitka") {
+            $rootLauncherExe = Join-Path -Path $stagingDir -ChildPath "DeviceMonitor.exe"
+            $usedLauncher = Build-PortableLauncher -RepoRoot $repoRoot -OutputExe $rootLauncherExe -WinFileVersion $winFileVersion
+        }
+        if ($usedLauncher) {
+            $appSubDir = Join-Path -Path $stagingDir -ChildPath "app"
+            New-Item -ItemType Directory -Path $appSubDir -Force | Out-Null
+            Copy-Item -Path (Join-Path -Path $bundleDir -ChildPath "*") -Destination $appSubDir -Recurse -Force
+        }
+        else {
+            Copy-Item -Path (Join-Path -Path $bundleDir -ChildPath "*") -Destination $stagingDir -Recurse -Force
+        }
         foreach ($docName in @("LICENSE", "README.md")) {
             $docSrc = Join-Path -Path $repoRoot -ChildPath $docName
             if (Test-Path -LiteralPath $docSrc) {
