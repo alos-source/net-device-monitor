@@ -40,13 +40,15 @@ class DevicesViewMixin:
         view.columnconfigure(0, weight=1)
         self._views["devices"] = view
 
-        # Row 0: Clean Page Header (Title left, Subnet + Actions right-aligned)
+        # Row 0: Clean Page Header (Title left, Subnet + Actions right-aligned; wraps on narrow windows)
         header = ttk.Frame(view)
         header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         header.columnconfigure(0, weight=1)
+        self._devices_header = header
 
         title_wrap = ttk.Frame(header)
         title_wrap.grid(row=0, column=0, sticky="w")
+        self._devices_title_wrap = title_wrap
         ttk.Label(title_wrap, text=self._t("devices.title"), style="PageTitle.TLabel").pack(
             side=tk.LEFT
         )
@@ -60,6 +62,7 @@ class DevicesViewMixin:
 
         actions = ttk.Frame(header)
         actions.grid(row=0, column=1, sticky="e")
+        self._devices_actions = actions
 
         ttk.Label(actions, text=self._t("devices.subnet")).pack(side=tk.LEFT, padx=(0, 6))
         self.subnet_var = tk.StringVar(value=self.default_subnet)
@@ -102,9 +105,11 @@ class DevicesViewMixin:
         overview_bar = ttk.Frame(view)
         overview_bar.grid(row=1, column=0, sticky="ew", pady=(0, 12))
         overview_bar.columnconfigure(0, weight=1)
+        self._overview_bar = overview_bar
 
         kpi_strip = ttk.Frame(overview_bar)
         kpi_strip.grid(row=0, column=0, sticky="w")
+        self._kpi_strip = kpi_strip
 
         self.summary_var = tk.StringVar(value="")
         self._build_kpi_tile(kpi_strip, "online", self._t("kpi.online"), clickable=True)
@@ -113,26 +118,33 @@ class DevicesViewMixin:
         self._build_kpi_tile(kpi_strip, "alerts", self._t("kpi.alerts"), clickable=True)
         self._build_kpi_tile(kpi_strip, "dhcp", self._t("kpi.dhcp"), clickable=False, min_width=138)
 
-        ttk.Button(
+        self._clear_alerts_btn = ttk.Button(
             overview_bar,
             text=self._t("devices.clear_alerts"),
             style="Secondary.TButton",
             command=self._acknowledge_all,
-        ).grid(row=0, column=1, sticky="e")
+        )
+        self._clear_alerts_btn.grid(row=0, column=1, sticky="e")
 
-        # Row 2: Filter & Table Controls Bar
+        # Row 2: Filter & Table Controls Bar (wraps cleanly on narrow windows)
         filter_bar = ttk.Frame(view)
         filter_bar.grid(row=2, column=0, sticky="ew", pady=(0, 10))
+        filter_bar.columnconfigure(0, weight=1)
+        self._filter_bar = filter_bar
 
-        ttk.Label(filter_bar, text=self._t("devices.filter")).pack(side=tk.LEFT, padx=(0, 8))
+        filter_primary = ttk.Frame(filter_bar)
+        filter_primary.grid(row=0, column=0, sticky="w")
+        self._filter_primary = filter_primary
+
+        ttk.Label(filter_primary, text=self._t("devices.filter")).pack(side=tk.LEFT, padx=(0, 8))
         self.search_var = tk.StringVar(value=self.db.settings.search_query)
         self.search_var.trace_add("write", lambda *_: self._on_filter_changed())
-        self.search_entry = ttk.Entry(filter_bar, textvariable=self.search_var, width=24)
-        self.search_entry.pack(side=tk.LEFT, padx=(0, 12))
+        self.search_entry = ttk.Entry(filter_primary, textvariable=self.search_var, width=22)
+        self.search_entry.pack(side=tk.LEFT, padx=(0, 10))
 
         self.filter_saved_var = tk.BooleanVar(value=self.db.settings.filter_saved_only)
         ttk.Checkbutton(
-            filter_bar,
+            filter_primary,
             text=self._t("devices.filter_saved"),
             variable=self.filter_saved_var,
             command=self._on_filter_changed,
@@ -140,7 +152,7 @@ class DevicesViewMixin:
 
         self.filter_online_var = tk.BooleanVar(value=self.db.settings.filter_online_only)
         ttk.Checkbutton(
-            filter_bar,
+            filter_primary,
             text=self._t("devices.filter_online"),
             variable=self.filter_online_var,
             command=self._on_filter_changed,
@@ -150,14 +162,18 @@ class DevicesViewMixin:
             value=self.db.settings.filter_changed_only
         )
         ttk.Checkbutton(
-            filter_bar,
+            filter_primary,
             text=self._t("devices.filter_alerts"),
             variable=self.filter_changed_var,
             command=self._on_filter_changed,
-        ).pack(side=tk.LEFT, padx=(0, 12))
+        ).pack(side=tk.LEFT, padx=(0, 8))
+
+        filter_secondary = ttk.Frame(filter_bar)
+        filter_secondary.grid(row=0, column=1, sticky="e")
+        self._filter_secondary = filter_secondary
 
         self.columns_menubutton = ttk.Menubutton(
-            filter_bar,
+            filter_secondary,
             text=self._t("devices.columns"),
         )
         self.columns_menu = tk.Menu(self.columns_menubutton, tearoff=0)
@@ -165,11 +181,21 @@ class DevicesViewMixin:
         self.columns_menubutton.pack(side=tk.LEFT, padx=(0, 8))
 
         ttk.Button(
-            filter_bar,
+            filter_secondary,
             text=self._t("devices.copy_row"),
             style="Secondary.TButton",
             command=self._copy_selected_device_row,
-        ).pack(side=tk.LEFT)
+        ).pack(side=tk.LEFT, padx=(0, 8))
+
+        self.toggle_inspector_btn = ttk.Button(
+            filter_secondary,
+            text=self._t(
+                "devices.details_hide" if self._inspector_visible else "devices.details_show"
+            ),
+            style="Secondary.TButton",
+            command=self._toggle_inspector,
+        )
+        self.toggle_inspector_btn.pack(side=tk.LEFT)
 
         self._column_vars: dict[str, tk.BooleanVar] = {}
         hidden_set = set(self.db.settings.hidden_columns)
@@ -194,13 +220,14 @@ class DevicesViewMixin:
             command=self._reset_column_order,
         )
 
-        # Row 3: Horizontal PanedWindow (Device Table + Inspector)
-        paned = ttk.PanedWindow(view, orient=tk.HORIZONTAL)
-        paned.grid(row=3, column=0, sticky="nsew")
+        # Row 3: Responsive Workspace (Side-by-side on wide windows, stacked vertically on narrow windows)
+        workspace = ttk.Frame(view)
+        workspace.grid(row=3, column=0, sticky="nsew")
+        self.devices_workspace = workspace
 
-        # Left Pane: Device Table
-        table_container = ttk.Frame(paned)
-        paned.add(table_container, weight=3)
+        # Primary Pane: Device Table
+        table_container = ttk.Frame(workspace)
+        self._table_container = table_container
 
         columns = tuple(col for col, _, _ in DEVICE_TABLE_COLUMNS)
         self.tree = ttk.Treeview(
@@ -251,9 +278,68 @@ class DevicesViewMixin:
             suppress_attr="_suppress_next_sort",
         )
 
-        # Right Pane: Selected Device Inspector & Quick Web Access (Elevated Surface Cards)
-        inspector_frame = ttk.Frame(paned, padding=(12, 0, 0, 0))
-        paned.add(inspector_frame, weight=1)
+        # Secondary Pane: Collapsible & Vertically Scrollable Device Inspector
+        self.inspector_pane = ttk.Frame(workspace, padding=(12, 0, 0, 0))
+        self.inspector_pane.rowconfigure(0, weight=1)
+        self.inspector_pane.columnconfigure(0, weight=1)
+
+        self.inspector_canvas = tk.Canvas(
+            self.inspector_pane,
+            borderwidth=0,
+            highlightthickness=0,
+            bg=self._inspector_canvas_bg(),
+        )
+        self.inspector_scrollbar = ttk.Scrollbar(
+            self.inspector_pane,
+            orient=tk.VERTICAL,
+            command=self.inspector_canvas.yview,
+        )
+        self.inspector_canvas.configure(yscrollcommand=self.inspector_scrollbar.set)
+        self.inspector_canvas.grid(row=0, column=0, sticky="nsew")
+
+        inspector_frame = ttk.Frame(self.inspector_canvas)
+        self._inspector_inner_frame = inspector_frame
+        self._inspector_window_id = self.inspector_canvas.create_window(
+            (0, 0), window=inspector_frame, anchor="nw"
+        )
+
+        def _sync_inspector_scroll(_event: object = None) -> None:
+            if not hasattr(self, "inspector_canvas") or not self.inspector_canvas.winfo_exists():
+                return
+            canvas_w = self.inspector_canvas.winfo_width()
+            if canvas_w > 1:
+                self.inspector_canvas.itemconfigure(self._inspector_window_id, width=canvas_w)
+            bbox = self.inspector_canvas.bbox("all")
+            if bbox:
+                self.inspector_canvas.configure(scrollregion=bbox)
+                content_h = bbox[3] - bbox[1]
+                canvas_h = self.inspector_canvas.winfo_height()
+                if canvas_h > 1 and content_h > canvas_h + 2:
+                    self.inspector_scrollbar.grid(row=0, column=1, sticky="ns")
+                else:
+                    self.inspector_scrollbar.grid_remove()
+                    self.inspector_canvas.yview_moveto(0.0)
+
+        inspector_frame.bind("<Configure>", _sync_inspector_scroll)
+        self.inspector_canvas.bind("<Configure>", _sync_inspector_scroll)
+
+        def _on_inspector_mousewheel(event: tk.Event) -> None:
+            if not self.inspector_scrollbar.winfo_ismapped():
+                return
+            delta = int(-1 * (event.delta / 120)) if event.delta else 0
+            if delta:
+                self.inspector_canvas.yview_scroll(delta, "units")
+
+        self.inspector_pane.bind(
+            "<Enter>",
+            lambda _e: self.inspector_canvas.bind_all("<MouseWheel>", _on_inspector_mousewheel),
+        )
+        self.inspector_pane.bind(
+            "<Leave>",
+            lambda _e: self.inspector_canvas.unbind_all("<MouseWheel>"),
+        )
+
+        self._layout_devices_workspace()
 
         editor_outer, editor_inner = self._create_surface_card(
             inspector_frame, title=self._t("inspector.title"), padding=10
@@ -464,6 +550,124 @@ class DevicesViewMixin:
         self.web_buttons_container = ttk.Frame(self.web_card, style="CardBody.TFrame")
         self.web_buttons_container.pack(fill=tk.BOTH, expand=True)
         self._render_web_buttons(None)
+
+    def _inspector_canvas_bg(self) -> str:
+        if not self._is_dark_mode:
+            style = ttk.Style(self.root)
+            return style.lookup("TFrame", "background") or self._palette["bg"]
+        return self._palette["bg"]
+
+    def _layout_devices_workspace(self) -> None:
+        """Position table and inspector side-by-side on wide windows or stacked on narrow windows."""
+        if not hasattr(self, "devices_workspace") or not hasattr(self, "inspector_pane"):
+            return
+        ws = self.devices_workspace
+        scale = self._dpi_scale()
+
+        if not self._inspector_visible:
+            self.inspector_pane.grid_remove()
+            ws.rowconfigure(0, weight=1, minsize=0)
+            ws.rowconfigure(1, weight=0, minsize=0)
+            ws.columnconfigure(0, weight=1, minsize=0)
+            ws.columnconfigure(1, weight=0, minsize=0)
+            self._table_container.grid(row=0, column=0, columnspan=2, sticky="nsew")
+            return
+
+        if self._compact_layout:
+            # Narrow window (< 980 logical px): stack inspector below table at full width
+            self.inspector_pane.configure(padding=(0, 10, 0, 0))
+            ws.columnconfigure(0, weight=1, minsize=0)
+            ws.columnconfigure(1, weight=0, minsize=0)
+            ws.rowconfigure(0, weight=3, minsize=int(round(160 * scale)))
+            ws.rowconfigure(1, weight=2, minsize=int(round(190 * scale)))
+            self._table_container.grid(row=0, column=0, columnspan=2, sticky="nsew")
+            self.inspector_pane.grid(row=1, column=0, columnspan=2, sticky="nsew")
+        else:
+            # Wide window: side-by-side with guaranteed minimum inspector width so controls never clip
+            self.inspector_pane.configure(padding=(12, 0, 0, 0))
+            ws.rowconfigure(0, weight=1, minsize=0)
+            ws.rowconfigure(1, weight=0, minsize=0)
+            ws.columnconfigure(0, weight=1, minsize=int(round(420 * scale)))
+            ws.columnconfigure(1, weight=0, minsize=int(round(345 * scale)))
+            self._table_container.grid(row=0, column=0, columnspan=1, sticky="nsew")
+            self.inspector_pane.grid(row=0, column=1, columnspan=1, sticky="nsew")
+
+    def _set_inspector_visible(self, visible: bool, persist: bool = False) -> None:
+        self._inspector_visible = bool(visible)
+        self._layout_devices_workspace()
+        if hasattr(self, "toggle_inspector_btn"):
+            self.toggle_inspector_btn.configure(
+                text=self._t(
+                    "devices.details_hide" if self._inspector_visible else "devices.details_show"
+                )
+            )
+        if persist:
+            self.db.settings.inspector_visible = self._inspector_visible
+            self.db.save()
+
+    def _toggle_inspector(self) -> None:
+        self._set_inspector_visible(not self._inspector_visible, persist=True)
+
+    def _apply_devices_responsive_layout(self, compact: bool, ultra_compact: bool = False) -> None:
+        """Reflow Devices header, KPI strip, filter bar, and workspace for narrow window widths."""
+        if not hasattr(self, "_devices_actions"):
+            return
+
+        # Keep header & filter bars on a single row at 820px+ to preserve vertical space;
+        # only wrap onto a second row on ultra-narrow viewports.
+        if ultra_compact:
+            self._devices_title_wrap.grid_configure(row=0, column=0, columnspan=2, sticky="w")
+            self._devices_actions.grid_configure(
+                row=1, column=0, columnspan=2, sticky="w", pady=(6, 0)
+            )
+            self._filter_primary.grid_configure(row=0, column=0, columnspan=2, sticky="w")
+            self._filter_secondary.grid_configure(
+                row=1, column=0, columnspan=2, sticky="w", pady=(6, 0)
+            )
+        else:
+            self._devices_title_wrap.grid_configure(row=0, column=0, columnspan=1, sticky="w")
+            self._devices_actions.grid_configure(
+                row=0, column=1, columnspan=1, sticky="e", pady=(0, 0)
+            )
+            self._filter_primary.grid_configure(row=0, column=0, columnspan=1, sticky="w")
+            self._filter_secondary.grid_configure(
+                row=0, column=1, columnspan=1, sticky="e", pady=(0, 0)
+            )
+
+        self.subnet_entry.configure(width=16 if compact else 19)
+        self.scan_btn.configure(width=14 if compact else 16)
+        self.search_entry.configure(width=13 if compact else 22)
+
+        # Tighten vertical chrome spacing on compact windows to give table & inspector more height
+        self._devices_header.grid_configure(pady=(0, 6 if compact else 8))
+        self._overview_bar.grid_configure(pady=(0, 6 if compact else 12))
+        self._filter_bar.grid_configure(pady=(0, 6 if compact else 10))
+        if hasattr(self, "content_host"):
+            self.content_host.configure(padding=10 if compact else 16)
+
+        if hasattr(self, "_clear_alerts_btn"):
+            if ultra_compact:
+                self._kpi_strip.grid_configure(row=0, column=0, columnspan=2, sticky="w")
+                self._clear_alerts_btn.grid_configure(
+                    row=1, column=0, columnspan=2, sticky="w", pady=(6, 0)
+                )
+            else:
+                self._kpi_strip.grid_configure(row=0, column=0, columnspan=1, sticky="w")
+                self._clear_alerts_btn.grid_configure(
+                    row=0, column=1, columnspan=1, sticky="e", pady=(0, 0)
+                )
+
+        tile_padx = 8 if compact else 12
+        tile_pady = 4 if compact else 6
+        outer_gap = 5 if compact else 8
+        for tile in self._kpi_tiles.values():
+            outer = tile.get("outer")
+            inner = tile.get("inner")
+            if isinstance(outer, tk.Frame) and outer.winfo_exists():
+                outer.pack_configure(padx=(0, outer_gap))
+            if isinstance(inner, tk.Frame) and inner.winfo_exists():
+                inner.configure(padx=tile_padx, pady=tile_pady)
+        self._layout_devices_workspace()
 
 
     def _build_kpi_tile(
@@ -1434,6 +1638,8 @@ class DevicesViewMixin:
 
     def _prepare_new_device_form(self) -> None:
         self._switch_view("devices")
+        if not self._inspector_visible:
+            self._set_inspector_visible(True, persist=False)
         self._selected_mac = None
         self.tree.selection_remove(self.tree.selection())
         self._clear_form_errors()

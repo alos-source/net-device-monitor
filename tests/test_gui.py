@@ -918,6 +918,86 @@ class TestGui(unittest.TestCase):
             self.assertEqual(app2.tree["displaycolumns"][0], "status")
             app2._on_close()
 
+    def test_responsive_layout_and_collapsible_inspector(self) -> None:
+        import tkinter as tk
+        from device_monitor.gui import DeviceMonitorApp
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "responsive.json"
+            db1 = DeviceDatabase(db_path)
+            db1.settings.language = "English"
+            root1 = tk.Tk()
+            root1.withdraw()
+            app1 = DeviceMonitorApp(root1, db1)
+
+            # 1. Minimum window size supports Windows 11 half-screen Snap
+            min_w, min_h = root1.minsize()
+            self.assertEqual((min_w, min_h), (820, 600))
+
+            # 2. Collapsible inspector toggles cleanly and auto-opens on New Device
+            self.assertTrue(app1._inspector_visible)
+            self.assertEqual(app1.inspector_pane.winfo_manager(), "grid")
+            self.assertEqual(int(app1.inspector_pane.grid_info()["column"]), 1)
+            app1._shortcut_toggle_inspector()
+            self.assertFalse(app1._inspector_visible)
+            self.assertEqual(app1.inspector_pane.winfo_manager(), "")
+
+            app1._prepare_new_device_form()
+            self.assertTrue(app1._inspector_visible)
+            self.assertEqual(app1.inspector_pane.winfo_manager(), "grid")
+
+            # 3. Responsive breakpoints (nav auto-collapse + vertical stacking + compact chrome)
+            scale = app1._dpi_scale()
+            self.assertFalse(app1._nav_collapsed)
+            app1._apply_responsive_layout(int(round(820 * scale)))
+            self.assertTrue(app1._nav_collapsed)
+            self.assertTrue(app1._nav_auto_collapsed)
+            self.assertFalse(app1._nav_user_collapsed)
+            self.assertTrue(app1._compact_layout)
+            self.assertFalse(app1._ultra_compact_layout)
+            # At 820px, header/KPI/filter stay single-row to preserve vertical height
+            self.assertEqual(int(app1._devices_actions.grid_info()["row"]), 0)
+            self.assertEqual(int(app1._filter_secondary.grid_info()["row"]), 0)
+            self.assertEqual(int(app1._clear_alerts_btn.grid_info()["row"]), 0)
+            # Inspector stacks below table at full width on narrow windows
+            self.assertEqual(int(app1.inspector_pane.grid_info()["row"]), 1)
+            self.assertEqual(int(app1.inspector_pane.grid_info()["column"]), 0)
+            # Settings & About wide control rows also wrap cleanly onto row 1
+            self.assertEqual(int(app1._settings_env_controls.grid_info()["row"]), 1)
+            self.assertEqual(int(app1._settings_ports_controls.grid_info()["row"]), 1)
+            self.assertEqual(int(app1._about_legal_btns.grid_info()["row"]), 1)
+
+            app1._apply_responsive_layout(int(round(720 * scale)))
+            self.assertTrue(app1._ultra_compact_layout)
+            self.assertEqual(int(app1._devices_actions.grid_info()["row"]), 1)
+            self.assertEqual(int(app1._filter_secondary.grid_info()["row"]), 1)
+            self.assertEqual(int(app1._clear_alerts_btn.grid_info()["row"]), 1)
+
+            app1._apply_responsive_layout(int(round(1300 * scale)))
+            self.assertFalse(app1._nav_collapsed)
+            self.assertFalse(app1._compact_layout)
+            self.assertFalse(app1._ultra_compact_layout)
+            self.assertEqual(int(app1._devices_actions.grid_info()["row"]), 0)
+            self.assertEqual(int(app1._filter_secondary.grid_info()["row"]), 0)
+            self.assertEqual(int(app1._clear_alerts_btn.grid_info()["row"]), 0)
+            # Back to side-by-side on wide windows
+            self.assertEqual(int(app1.inspector_pane.grid_info()["row"]), 0)
+            self.assertEqual(int(app1.inspector_pane.grid_info()["column"]), 1)
+
+            # Hide inspector and persist on close
+            app1._toggle_inspector()
+            self.assertFalse(app1._inspector_visible)
+            app1._on_close()
+
+            # 4. Persisted inspector_visible=False restores on reopen
+            db2 = DeviceDatabase(db_path)
+            root2 = tk.Tk()
+            root2.withdraw()
+            app2 = DeviceMonitorApp(root2, db2)
+            self.assertFalse(app2._inspector_visible)
+            self.assertEqual(app2.inspector_pane.winfo_manager(), "")
+            app2._on_close()
+
 
 if __name__ == "__main__":
     unittest.main()

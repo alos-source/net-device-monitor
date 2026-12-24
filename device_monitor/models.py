@@ -197,6 +197,7 @@ class AppSettings:
     window_geometry: str = "1340x820"
     window_maximized: bool = False
     nav_collapsed: bool = False
+    inspector_visible: bool = True
     hidden_columns: list[str] = field(default_factory=lambda: ["ping"])
     column_order: list[str] = field(default_factory=list)
     history_search_query: str = ""
@@ -303,6 +304,7 @@ class AppSettings:
             window_geometry=str(data.get("window_geometry", "1340x820") or "1340x820"),
             window_maximized=bool(data.get("window_maximized", False)),
             nav_collapsed=bool(data.get("nav_collapsed", False)),
+            inspector_visible=bool(data.get("inspector_visible", True)),
             hidden_columns=hidden_columns,
             column_order=column_order,
             history_search_query=str(data.get("history_search_query", "")),

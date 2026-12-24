@@ -75,15 +75,15 @@ class HistoryViewMixin:
         ttk.Label(hist_filter_bar, text=self._t("history.type")).pack(side=tk.LEFT, padx=(0, 8))
         initial_type = self.db.settings.history_type_filter or "ALL"
         self.hist_type_var = tk.StringVar(value=initial_type)
-        hist_type_cb = ttk.Combobox(
+        self.hist_type_cb = ttk.Combobox(
             hist_filter_bar,
             textvariable=self.hist_type_var,
             values=list(HISTORY_TYPE_FILTERS),
             width=16,
             state="readonly",
         )
-        hist_type_cb.pack(side=tk.LEFT, padx=(0, 12))
-        hist_type_cb.bind("<<ComboboxSelected>>", lambda _e: self._on_history_filter_changed())
+        self.hist_type_cb.pack(side=tk.LEFT, padx=(0, 12))
+        self.hist_type_cb.bind("<<ComboboxSelected>>", lambda _e: self._on_history_filter_changed())
 
         self.hist_columns_menubutton = ttk.Menubutton(
             hist_filter_bar,
@@ -175,6 +175,12 @@ class HistoryViewMixin:
             move_callback=self._move_history_column,
             suppress_attr="_suppress_next_hist_sort",
         )
+
+    def _apply_history_responsive_layout(self, compact: bool) -> None:
+        if hasattr(self, "hist_search_entry"):
+            self.hist_search_entry.configure(width=14 if compact else 24)
+        if hasattr(self, "hist_type_cb"):
+            self.hist_type_cb.configure(width=13 if compact else 16)
 
 
     def _apply_visible_history_columns(self) -> None:

@@ -137,7 +137,7 @@ class DeviceMonitorApp(
         self._switching_env: bool = False
         self.root.title(self._t("app.title"))
         self._apply_app_icon()
-        self.root.minsize(1024, 680)
+        self.root.minsize(820, 600)
         self._restore_window_geometry()
 
         self._closed = False
@@ -154,6 +154,11 @@ class DeviceMonitorApp(
         self._hist_sort_col: str = self.db.settings.history_sort_col or "time"
         self._hist_sort_desc: bool = bool(self.db.settings.history_sort_desc)
         self._nav_collapsed: bool = bool(self.db.settings.nav_collapsed)
+        self._nav_user_collapsed: bool = self._nav_collapsed
+        self._nav_auto_collapsed: bool = False
+        self._inspector_visible: bool = bool(self.db.settings.inspector_visible)
+        self._compact_layout: bool = False
+        self._ultra_compact_layout: bool = False
         self._active_view: str = "devices"
 
         self.local_ip: str = ""
@@ -180,6 +185,7 @@ class DeviceMonitorApp(
         self._configure_styles()
         self._build_ui()
         self._bind_keyboard_shortcuts()
+        self.root.bind("<Configure>", self._on_root_configure)
         self._switch_view("devices")
         self._refresh_device_table()
         self._refresh_history_table()
@@ -449,6 +455,11 @@ class DeviceMonitorApp(
             except tk.TclError:
                 pass
         self._surface_cards = alive_cards
+        canvas_bg = self._inspector_canvas_bg()
+        for attr in ("inspector_canvas", "settings_canvas", "about_canvas"):
+            canvas = getattr(self, attr, None)
+            if canvas is not None and canvas.winfo_exists():
+                canvas.configure(bg=canvas_bg)
         self._update_kpi_tile_styles(force=True)
 
     def _on_theme_changed(self) -> None:
@@ -538,6 +549,12 @@ class DeviceMonitorApp(
 
             if hasattr(self, "cancel_scan_btn"):
                 self.cancel_scan_btn.configure(text=self._t("status.cancel"))
+            self._apply_devices_responsive_layout(
+                self._compact_layout, self._ultra_compact_layout
+            )
+            self._apply_settings_responsive_layout(self._compact_layout)
+            self._apply_about_responsive_layout(self._compact_layout)
+            self._apply_history_responsive_layout(self._compact_layout)
             self._switch_view(active_view)
         finally:
             self._switching_env = False
@@ -571,15 +588,53 @@ class DeviceMonitorApp(
         translated = self._t(f"nav.{key}") if key else label
         return icon if self._nav_collapsed else f"{icon}  {translated}"
 
-    def _toggle_navigation(self) -> None:
-        self._nav_collapsed = not self._nav_collapsed
+    def _apply_nav_collapsed_visuals(self) -> None:
         self.nav_outer.configure(width=self._nav_pixel_width())
         self.nav_toggle_btn.grid_configure(
             sticky="ew" if self._nav_collapsed else "w"
         )
         self._update_nav_visuals()
+
+    def _toggle_navigation(self) -> None:
+        self._nav_collapsed = not self._nav_collapsed
+        self._nav_user_collapsed = self._nav_collapsed
+        self._nav_auto_collapsed = False
+        self._apply_nav_collapsed_visuals()
         self.db.settings.nav_collapsed = self._nav_collapsed
         self.db.save()
+
+    def _on_root_configure(self, event: tk.Event) -> None:
+        if event.widget is not self.root:
+            return
+        width = getattr(event, "width", 0)
+        if width < 100:
+            return
+        self._apply_responsive_layout(width)
+
+    def _apply_responsive_layout(self, pixel_width: int) -> None:
+        logical_w = pixel_width / self._dpi_scale()
+
+        # 1. Auto-collapse left navigation rail below 1100 logical px (without losing user pref)
+        if logical_w < 1100 and not self._nav_collapsed:
+            self._nav_collapsed = True
+            self._nav_auto_collapsed = True
+            self._apply_nav_collapsed_visuals()
+        elif logical_w >= 1100 and self._nav_auto_collapsed and not self._nav_user_collapsed:
+            self._nav_collapsed = False
+            self._nav_auto_collapsed = False
+            self._apply_nav_collapsed_visuals()
+
+        # 2. Compact (< 980: vertical workspace stacking + tighter controls)
+        #    and ultra-compact (< 760: wrap header/filter/KPI bars onto 2 rows)
+        compact = logical_w < 980
+        ultra_compact = logical_w < 760
+        if compact != self._compact_layout or ultra_compact != self._ultra_compact_layout:
+            self._compact_layout = compact
+            self._ultra_compact_layout = ultra_compact
+            self._apply_devices_responsive_layout(compact, ultra_compact)
+            self._apply_settings_responsive_layout(compact)
+            self._apply_about_responsive_layout(compact)
+            self._apply_history_responsive_layout(compact)
 
     def _switch_view(self, view_key: str) -> None:
         if view_key not in self._views:
@@ -617,6 +672,8 @@ class DeviceMonitorApp(
         self.root.bind("<Control-N>", self._shortcut_new_device)
         self.root.bind("<Control-s>", self._shortcut_save_device)
         self.root.bind("<Control-S>", self._shortcut_save_device)
+        self.root.bind("<Control-d>", self._shortcut_toggle_inspector)
+        self.root.bind("<Control-D>", self._shortcut_toggle_inspector)
         self.root.bind("<Escape>", self._shortcut_escape)
         self.root.bind("<Control-Key-1>", lambda _e: self._shortcut_switch_view("devices"))
         self.root.bind("<Control-Key-2>", lambda _e: self._shortcut_switch_view("history"))
@@ -654,6 +711,11 @@ class DeviceMonitorApp(
     def _shortcut_save_device(self, _event: object = None) -> str:
         if self._active_view == "devices":
             self._save_device_from_form()
+        return "break"
+
+    def _shortcut_toggle_inspector(self, _event: object = None) -> str:
+        if self._active_view == "devices":
+            self._toggle_inspector()
         return "break"
 
     def _shortcut_escape(self, _event: object = None) -> str:
@@ -797,7 +859,8 @@ class DeviceMonitorApp(
             save_active_environment(selected, base_dir=self._env_base_dir)
             self.db = DeviceDatabase(new_db_path, temporary=is_temp)
             self.db.settings.environment = selected
-            self.db.settings.nav_collapsed = self._nav_collapsed
+            self.db.settings.nav_collapsed = self._nav_user_collapsed
+            self.db.settings.inspector_visible = self._inspector_visible
             self.db.settings.theme_mode = self._theme_mode
             self.db.settings.language = self._language_mode
             self.db.settings.toast_notifications = toast_enabled
@@ -1219,7 +1282,13 @@ class DeviceMonitorApp(
                 target_net = ipaddress.IPv4Network(subnet, strict=False)
             except ValueError:
                 self.subnet_error_var.set("Invalid IPv4 CIDR (e.g. 192.168.1.0/24).")
-                self.subnet_error_label.grid(row=1, column=1, sticky="e", pady=(2, 0))
+                self.subnet_error_label.grid(
+                    row=2,
+                    column=0,
+                    columnspan=2,
+                    sticky="w" if self._compact_layout else "e",
+                    pady=(2, 0),
+                )
                 self.subnet_entry.focus_set()
                 self.status_var.set(f"Invalid subnet: '{subnet}'")
                 return
@@ -1518,7 +1587,8 @@ class DeviceMonitorApp(
         self.db.settings.sort_col = self._sort_col
         self.db.settings.sort_desc = self._sort_desc
         self.db.settings.selected_mac = self._selected_mac or ""
-        self.db.settings.nav_collapsed = self._nav_collapsed
+        self.db.settings.nav_collapsed = self._nav_user_collapsed
+        self.db.settings.inspector_visible = self._inspector_visible
         self.db.settings.hidden_columns = [
             c for c, _, _ in DEVICE_TABLE_COLUMNS if not self._column_vars[c].get()
         ]

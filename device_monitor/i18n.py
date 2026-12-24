@@ -80,6 +80,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "devices.show_all_columns": "Show All Columns",
         "devices.reset_column_order": "Reset Column Order",
         "devices.copy_row": "Copy Row",
+        "devices.details_hide": "Details ▸",
+        "devices.details_show": "◂ Details",
         # KPI tiles
         "kpi.online": "Online",
         "kpi.saved": "Saved",
@@ -218,6 +220,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "shortcut.filter": "Focus search / filter box",
         "shortcut.new_device": "New device form",
         "shortcut.save": "Save device details",
+        "shortcut.toggle_details": "Toggle Device Details panel",
         "shortcut.escape": "Cancel active scan or clear filter",
         "shortcut.views": "Switch views (Devices, History, Settings, About)",
         # Status bar & common messages
@@ -358,6 +361,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "devices.show_all_columns": "Alle Spalten anzeigen",
         "devices.reset_column_order": "Spaltenreihenfolge zurücksetzen",
         "devices.copy_row": "Zeile kopieren",
+        "devices.details_hide": "Details ▸",
+        "devices.details_show": "◂ Details",
         # KPI tiles
         "kpi.online": "Online",
         "kpi.saved": "Gespeichert",
@@ -496,6 +501,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "shortcut.filter": "Such-/Filterfeld fokussieren",
         "shortcut.new_device": "Neues Gerät anlegen",
         "shortcut.save": "Gerätedetails speichern",
+        "shortcut.toggle_details": "Gerätedetails-Leiste ein-/ausblenden",
         "shortcut.escape": "Aktiven Scan abbrechen oder Filter leeren",
         "shortcut.views": "Ansicht wechseln (Geräte, Verlauf, Einstellungen, Info)",
         # Status bar & common messages
