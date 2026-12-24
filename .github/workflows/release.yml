@@ -56,11 +56,64 @@ jobs:
           Remove-Item -LiteralPath $tmpOut -ErrorAction SilentlyContinue
           Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
 
+      - name: Compute portable ZIP checksum
+        id: checksum
+        shell: pwsh
+        run: |
+          $zip = (Resolve-Path .\dist\v*\DeviceMonitor-v*-win64-portable.zip | Select-Object -First 1).Path
+          $zipName = Split-Path -Leaf $zip
+          $sha256 = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $vtUrl = "https://www.virustotal.com/gui/file/$sha256"
+          "zip_path=$zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "zip_sha256=$sha256" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "vt_url=$vtUrl" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Upload portable ZIP to VirusTotal
+        if: startsWith(github.ref, 'refs/tags/v')
+        continue-on-error: true
+        shell: pwsh
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+          ZIP_PATH: ${{ steps.checksum.outputs.zip_path }}
+          ZIP_NAME: ${{ steps.checksum.outputs.zip_name }}
+          VT_URL: ${{ steps.checksum.outputs.vt_url }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:VT_API_KEY)) {
+            Write-Host "VT_API_KEY secret not set; skipping VirusTotal upload."
+            exit 0
+          }
+          $fileSize = (Get-Item -LiteralPath $env:ZIP_PATH).Length
+          $uploadUrl = "https://www.virustotal.com/api/v3/files"
+          if ($fileSize -gt 32MB) {
+            $urlJson = & curl.exe --fail-with-body -sS -H "x-apikey: $env:VT_API_KEY" "https://www.virustotal.com/api/v3/files/upload_url"
+            if ($LASTEXITCODE -ne 0) {
+              throw "Failed to obtain VirusTotal large-file upload URL."
+            }
+            $uploadUrl = ($urlJson | ConvertFrom-Json).data
+          }
+          Write-Host "Uploading $env:ZIP_NAME ($([math]::Round($fileSize / 1MB, 2)) MB) to VirusTotal..."
+          $resp = & curl.exe --fail-with-body -sS -X POST -H "x-apikey: $env:VT_API_KEY" -F "file=@$env:ZIP_PATH" $uploadUrl
+          if ($LASTEXITCODE -ne 0) {
+            throw "VirusTotal upload failed with exit code $LASTEXITCODE."
+          }
+          Write-Host "VirusTotal scan submitted: $env:VT_URL"
+          @(
+            "### VirusTotal Scan",
+            "- **Artifact:** ``$env:ZIP_NAME``",
+            "- **Report:** [$env:VT_URL]($env:VT_URL)"
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          body: |
+            ### Verification & Security
+            - **Portable ZIP:** `${{ steps.checksum.outputs.zip_name }}`
+            - **SHA-256:** `${{ steps.checksum.outputs.zip_sha256 }}`
+            - **VirusTotal Scan:** [View live report](${{ steps.checksum.outputs.vt_url }})
           files: |
             dist/v*/DeviceMonitor-v*-win64-portable.zip
             dist/v*/DeviceMonitor-v*-win64-portable.zip.sha256
