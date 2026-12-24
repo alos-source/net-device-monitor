@@ -998,6 +998,59 @@ class TestGui(unittest.TestCase):
             self.assertEqual(app2.inspector_pane.winfo_manager(), "")
             app2._on_close()
 
+    def test_ux_polish_empty_states_dirty_save_filter_clear_and_copy_feedback(self) -> None:
+        import tkinter as tk
+        from device_monitor.gui import DeviceMonitorApp
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "ux_polish.json"
+            db = DeviceDatabase(db_path)
+            db.settings.language = "English"
+            root = tk.Tk()
+            root.withdraw()
+            app = DeviceMonitorApp(root, db)
+
+            # 1. Empty state shown initially when no devices exist
+            self.assertEqual(app._devices_empty_frame.winfo_manager(), "place")
+            self.assertIn("No devices", app._devices_empty_title_var.get())
+            self.assertEqual(app._history_empty_frame.winfo_manager(), "place")
+
+            # Add a device -> empty state disappears
+            dev = db.upsert_manual_device(mac="AA:BB:CC:11:22:33", name="Router", ip="192.168.1.1")
+            app._refresh_device_table()
+            self.assertEqual(app._devices_empty_frame.winfo_manager(), "")
+            self.assertEqual(app.devices_filtered_var.get(), "")
+
+            # 2. Filter to 0 matches -> filtered empty state, clear button visible, filtered count shown
+            app.search_var.set("nonexistent-device")
+            self.assertEqual(app.clear_search_btn.winfo_manager(), "pack")
+            self.assertEqual(app.devices_filtered_var.get(), "0 of 1")
+            self.assertEqual(app._devices_empty_frame.winfo_manager(), "place")
+            self.assertIn("No matching", app._devices_empty_title_var.get())
+
+            app._clear_all_device_filters()
+            self.assertEqual(app.search_var.get(), "")
+            self.assertEqual(app.clear_search_btn.winfo_manager(), "")
+            self.assertEqual(app._devices_empty_frame.winfo_manager(), "")
+
+            # 3. Unsaved-changes indicator on Save button
+            app._populate_form(dev)
+            self.assertFalse(app._inspector_dirty)
+            self.assertEqual(app.save_device_btn.cget("text"), "Save")
+            app.edit_notes_var.set("Living room rack")
+            self.assertTrue(app._inspector_dirty)
+            self.assertEqual(app.save_device_btn.cget("text"), "Save •")
+            self.assertEqual(app.save_device_btn.cget("style"), "Primary.TButton")
+
+            app._save_device_from_form()
+            self.assertFalse(app._inspector_dirty)
+            self.assertEqual(app.save_device_btn.cget("text"), "Save")
+
+            # 4. Inline checkmark feedback on Copy button
+            app._copy_to_clipboard("192.168.1.1", app.copy_ip_btn, "Copy")
+            self.assertEqual(app.copy_ip_btn.cget("text"), "✓")
+            app._on_close()
+
 
 if __name__ == "__main__":
     unittest.main()

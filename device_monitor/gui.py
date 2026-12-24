@@ -339,6 +339,7 @@ class DeviceMonitorApp(
             sticky="ew" if self._nav_collapsed else "w",
             pady=(0, 12),
         )
+        self._attach_tooltip(self.nav_toggle_btn, lambda: self._t("tip.nav_toggle"))
 
         self._nav_buttons: dict[str, tk.Button] = {}
         self._nav_rows: dict[str, tk.Frame] = {}
@@ -385,6 +386,10 @@ class DeviceMonitorApp(
             btn.grid(row=0, column=1, sticky="ew")
             btn.bind("<Enter>", lambda _e, k=key: self._on_nav_hover(k, True))
             btn.bind("<Leave>", lambda _e, k=key: self._on_nav_hover(k, False))
+            self._attach_tooltip(
+                btn,
+                lambda k=key, n=idx: f"{self._t(f'nav.{k}')} (Ctrl+{n})",
+            )
 
             self._nav_rows[key] = row_frame
             self._nav_indicators[key] = indicator
@@ -461,6 +466,10 @@ class DeviceMonitorApp(
             if canvas is not None and canvas.winfo_exists():
                 canvas.configure(bg=canvas_bg)
         self._update_kpi_tile_styles(force=True)
+        if hasattr(self, "_refresh_devices_empty_theme"):
+            self._refresh_devices_empty_theme()
+        if hasattr(self, "_refresh_history_empty_theme"):
+            self._refresh_history_empty_theme()
 
     def _on_theme_changed(self) -> None:
         if self._switching_env:
@@ -1644,12 +1653,49 @@ class DeviceMonitorApp(
                 return label
         return "5 min"
 
-    def _copy_to_clipboard(self, text: str) -> None:
+    def _flash_copy_button(
+        self, button: ttk.Button | None, default_text: str = ""
+    ) -> None:
+        if button is None:
+            return
+        try:
+            if not button.winfo_exists():
+                return
+            restore_text = default_text or str(button.cget("text"))
+            prev_after = getattr(button, "_copy_flash_after", None)
+            if prev_after is not None:
+                try:
+                    self.root.after_cancel(prev_after)
+                except Exception:
+                    pass
+                restore_text = getattr(button, "_copy_flash_restore", restore_text)
+            button._copy_flash_restore = restore_text  # type: ignore[attr-defined]
+            button.configure(text=self._t("inspector.copied_btn"))
+
+            def _restore() -> None:
+                button._copy_flash_after = None  # type: ignore[attr-defined]
+                try:
+                    if button.winfo_exists():
+                        button.configure(text=restore_text)
+                except tk.TclError:
+                    pass
+
+            button._copy_flash_after = self.root.after(1200, _restore)  # type: ignore[attr-defined]
+        except tk.TclError:
+            pass
+
+    def _copy_to_clipboard(
+        self,
+        text: str,
+        feedback_btn: ttk.Button | None = None,
+        default_label: str = "",
+    ) -> None:
         if not text:
             return
         self.root.clipboard_clear()
         self.root.clipboard_append(text)
-        self.status_var.set(f"Copied '{text}' to clipboard.")
+        self._flash_copy_button(feedback_btn, default_label)
+        self.status_var.set(self._t("status.copied_val", val=text))
 
     def _on_close(self) -> None:
         self._closed = True

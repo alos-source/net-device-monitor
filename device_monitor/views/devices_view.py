@@ -78,12 +78,14 @@ class DevicesViewMixin:
         self.subnet_entry.bind("<Return>", lambda _e: self.start_network_scan())
         self.subnet_entry.bind("<<ComboboxSelected>>", lambda _e: self._clear_subnet_error())
 
-        ttk.Button(
+        new_dev_btn = ttk.Button(
             actions,
             text=self._t("devices.new_device"),
             style="Secondary.TButton",
             command=self._prepare_new_device_form,
-        ).pack(side=tk.LEFT, padx=(0, 8))
+        )
+        new_dev_btn.pack(side=tk.LEFT, padx=(0, 8))
+        self._attach_tooltip(new_dev_btn, lambda: self._t("tip.new_device"))
 
         # Single Primary Action for the Devices view
         self.scan_btn = ttk.Button(
@@ -94,6 +96,7 @@ class DevicesViewMixin:
             command=self.start_network_scan,
         )
         self.scan_btn.pack(side=tk.LEFT)
+        self._attach_tooltip(self.scan_btn, lambda: self._t("tip.scan"))
 
         # Inline subnet validation error (only visible when non-empty)
         self.subnet_error_var = tk.StringVar(value="")
@@ -139,8 +142,21 @@ class DevicesViewMixin:
         ttk.Label(filter_primary, text=self._t("devices.filter")).pack(side=tk.LEFT, padx=(0, 8))
         self.search_var = tk.StringVar(value=self.db.settings.search_query)
         self.search_var.trace_add("write", lambda *_: self._on_filter_changed())
-        self.search_entry = ttk.Entry(filter_primary, textvariable=self.search_var, width=22)
-        self.search_entry.pack(side=tk.LEFT, padx=(0, 10))
+        search_box = ttk.Frame(filter_primary)
+        search_box.pack(side=tk.LEFT, padx=(0, 10))
+        self.search_entry = ttk.Entry(search_box, textvariable=self.search_var, width=22)
+        self.search_entry.pack(side=tk.LEFT)
+        self._attach_tooltip(self.search_entry, lambda: self._t("tip.filter"))
+        self.clear_search_btn = ttk.Button(
+            search_box,
+            text="✕",
+            width=2,
+            style="Secondary.TButton",
+            command=lambda: self.search_var.set(""),
+        )
+        self._attach_tooltip(self.clear_search_btn, lambda: self._t("tip.clear_filter"))
+        if self.search_var.get():
+            self.clear_search_btn.pack(side=tk.LEFT, padx=(2, 0))
 
         self.filter_saved_var = tk.BooleanVar(value=self.db.settings.filter_saved_only)
         ttk.Checkbutton(
@@ -168,6 +184,13 @@ class DevicesViewMixin:
             command=self._on_filter_changed,
         ).pack(side=tk.LEFT, padx=(0, 8))
 
+        self.devices_filtered_var = tk.StringVar(value="")
+        ttk.Label(
+            filter_primary,
+            textvariable=self.devices_filtered_var,
+            style="Muted.TLabel",
+        ).pack(side=tk.LEFT, padx=(2, 0))
+
         filter_secondary = ttk.Frame(filter_bar)
         filter_secondary.grid(row=0, column=1, sticky="e")
         self._filter_secondary = filter_secondary
@@ -180,12 +203,13 @@ class DevicesViewMixin:
         self.columns_menubutton.configure(menu=self.columns_menu)
         self.columns_menubutton.pack(side=tk.LEFT, padx=(0, 8))
 
-        ttk.Button(
+        self.copy_row_btn = ttk.Button(
             filter_secondary,
             text=self._t("devices.copy_row"),
             style="Secondary.TButton",
             command=self._copy_selected_device_row,
-        ).pack(side=tk.LEFT, padx=(0, 8))
+        )
+        self.copy_row_btn.pack(side=tk.LEFT, padx=(0, 8))
 
         self.toggle_inspector_btn = ttk.Button(
             filter_secondary,
@@ -196,6 +220,7 @@ class DevicesViewMixin:
             command=self._toggle_inspector,
         )
         self.toggle_inspector_btn.pack(side=tk.LEFT)
+        self._attach_tooltip(self.toggle_inspector_btn, lambda: self._t("tip.toggle_details"))
 
         self._column_vars: dict[str, tk.BooleanVar] = {}
         hidden_set = set(self.db.settings.hidden_columns)
@@ -266,6 +291,43 @@ class DevicesViewMixin:
         tree_scroll_x.grid(row=1, column=0, sticky="ew")
         table_container.rowconfigure(0, weight=1)
         table_container.columnconfigure(0, weight=1)
+
+        # Guided Empty State overlay (shown only when 0 rows are visible)
+        self._devices_empty_frame = tk.Frame(
+            table_container,
+            bg=self._palette["surface"],
+            highlightthickness=1,
+            highlightbackground=self._palette["border"],
+            padx=24,
+            pady=18,
+        )
+        self._devices_empty_title_var = tk.StringVar(value="")
+        self._devices_empty_desc_var = tk.StringVar(value="")
+        self._devices_empty_title_lbl = tk.Label(
+            self._devices_empty_frame,
+            textvariable=self._devices_empty_title_var,
+            font=self.font_card_title,
+            bg=self._palette["surface"],
+            fg=self._palette["fg"],
+        )
+        self._devices_empty_title_lbl.pack(pady=(0, 4))
+        self._devices_empty_desc_lbl = tk.Label(
+            self._devices_empty_frame,
+            textvariable=self._devices_empty_desc_var,
+            font=self.font_small,
+            bg=self._palette["surface"],
+            fg=self._palette["fg_muted"],
+            wraplength=360,
+            justify=tk.CENTER,
+        )
+        self._devices_empty_desc_lbl.pack(pady=(0, 10))
+        self._devices_empty_action_btn = ttk.Button(
+            self._devices_empty_frame,
+            text=self._t("devices.scan_network"),
+            style="Primary.TButton",
+            command=self.start_network_scan,
+        )
+        self._devices_empty_action_btn.pack()
 
         self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
         self.tree.bind("<Double-1>", self._on_tree_double_click)
@@ -374,12 +436,15 @@ class DevicesViewMixin:
             editor_card, textvariable=self.edit_mac_var, style="Mono.TEntry"
         )
         self.mac_entry.grid(row=2, column=1, sticky="ew", pady=(0, 4))
-        ttk.Button(
+        self.copy_mac_btn = ttk.Button(
             editor_card,
             text=self._t("inspector.copy"),
             width=8,
-            command=lambda: self._copy_to_clipboard(self.edit_mac_var.get()),
-        ).grid(row=2, column=2, padx=(8, 0), pady=(0, 4))
+            command=lambda: self._copy_to_clipboard(
+                self.edit_mac_var.get(), self.copy_mac_btn, self._t("inspector.copy")
+            ),
+        )
+        self.copy_mac_btn.grid(row=2, column=2, padx=(8, 0), pady=(0, 4))
         self.mac_error_var = tk.StringVar(value="")
         self.mac_error_label = ttk.Label(
             editor_card, textvariable=self.mac_error_var, style="CardError.TLabel"
@@ -404,12 +469,15 @@ class DevicesViewMixin:
             editor_card, textvariable=self.edit_ip_var, style="Mono.TEntry"
         )
         self.ip_entry.grid(row=5, column=1, sticky="ew", pady=(0, 4))
-        ttk.Button(
+        self.copy_ip_btn = ttk.Button(
             editor_card,
             text=self._t("inspector.copy"),
             width=8,
-            command=lambda: self._copy_to_clipboard(self.edit_ip_var.get()),
-        ).grid(row=5, column=2, padx=(8, 0), pady=(0, 4))
+            command=lambda: self._copy_to_clipboard(
+                self.edit_ip_var.get(), self.copy_ip_btn, self._t("inspector.copy")
+            ),
+        )
+        self.copy_ip_btn.grid(row=5, column=2, padx=(8, 0), pady=(0, 4))
         self.ip_error_var = tk.StringVar(value="")
         self.ip_error_label = ttk.Label(
             editor_card, textvariable=self.ip_error_var, style="CardError.TLabel"
@@ -506,12 +574,27 @@ class DevicesViewMixin:
         btn_row1.columnconfigure(0, weight=1)
         btn_row1.columnconfigure(1, weight=1)
 
-        ttk.Button(
+        self.save_device_btn = ttk.Button(
             btn_row1,
             text=self._t("inspector.save"),
             style="Secondary.TButton",
             command=self._save_device_from_form,
-        ).grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        )
+        self.save_device_btn.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+
+        # Track unsaved edits in the inspector form to highlight Save •
+        self._inspector_dirty = False
+        self._inspector_baseline = self._capture_inspector_snapshot()
+        for var in (
+            self.edit_name_var,
+            self.edit_mac_var,
+            self.edit_ip_var,
+            self.edit_location_var,
+            self.edit_notes_var,
+            self.edit_saved_var,
+            self.edit_mobile_var,
+        ):
+            var.trace_add("write", lambda *_: self._check_inspector_dirty())
 
         self.rescan_btn = ttk.Button(
             btn_row1,
@@ -1036,6 +1119,106 @@ class DevicesViewMixin:
                 finally:
                     self._suppress_tree_select = False
 
+        self._update_devices_filter_controls(len(all_devices), len(filtered))
+        self._update_devices_empty_state(len(all_devices), len(filtered))
+
+    def _update_devices_filter_controls(self, total: int, shown: int) -> None:
+        if hasattr(self, "clear_search_btn"):
+            if self.search_var.get():
+                if not self.clear_search_btn.winfo_manager():
+                    self.clear_search_btn.pack(side=tk.LEFT, padx=(2, 0))
+            else:
+                self.clear_search_btn.pack_forget()
+        if hasattr(self, "devices_filtered_var"):
+            has_filter = bool(
+                self.search_var.get().strip()
+                or self.filter_saved_var.get()
+                or self.filter_online_var.get()
+                or self.filter_changed_var.get()
+            )
+            if has_filter and total > 0:
+                self.devices_filtered_var.set(
+                    self._t("devices.showing_filtered", shown=shown, total=total)
+                )
+            else:
+                self.devices_filtered_var.set("")
+
+    def _clear_all_device_filters(self) -> None:
+        self.search_var.set("")
+        self.filter_saved_var.set(False)
+        self.filter_online_var.set(False)
+        self.filter_changed_var.set(False)
+        self._on_filter_changed()
+
+    def _update_devices_empty_state(self, total: int, shown: int) -> None:
+        if not hasattr(self, "_devices_empty_frame"):
+            return
+        if shown > 0:
+            self._devices_empty_frame.place_forget()
+            return
+        if total == 0:
+            self._devices_empty_title_var.set(
+                self._t("empty.devices_title", env=self._active_environment)
+            )
+            self._devices_empty_desc_var.set(self._t("empty.devices_desc"))
+            self._devices_empty_action_btn.configure(
+                text=self._t("devices.scan_network"),
+                style="Primary.TButton",
+                command=self.start_network_scan,
+            )
+        else:
+            self._devices_empty_title_var.set(self._t("empty.filtered_title"))
+            self._devices_empty_desc_var.set(self._t("empty.filtered_desc", total=total))
+            self._devices_empty_action_btn.configure(
+                text=self._t("empty.clear_filters"),
+                style="Secondary.TButton",
+                command=self._clear_all_device_filters,
+            )
+        self._devices_empty_frame.place(relx=0.5, rely=0.52, anchor="center")
+
+    def _refresh_devices_empty_theme(self) -> None:
+        if not hasattr(self, "_devices_empty_frame") or not self._devices_empty_frame.winfo_exists():
+            return
+        pal = self._palette
+        self._devices_empty_frame.configure(
+            bg=pal["surface"],
+            highlightbackground=pal["border"],
+            highlightcolor=pal["border"],
+        )
+        self._devices_empty_title_lbl.configure(bg=pal["surface"], fg=pal["fg"])
+        self._devices_empty_desc_lbl.configure(bg=pal["surface"], fg=pal["fg_muted"])
+
+    def _capture_inspector_snapshot(self) -> tuple[object, ...]:
+        return (
+            self.edit_name_var.get().strip(),
+            self.edit_mac_var.get().strip(),
+            self.edit_ip_var.get().strip(),
+            self.edit_location_var.get().strip(),
+            self.edit_notes_var.get().strip(),
+            bool(self.edit_saved_var.get()),
+            bool(self.edit_mobile_var.get()),
+        )
+
+    def _mark_inspector_clean(self) -> None:
+        self._inspector_baseline = self._capture_inspector_snapshot()
+        self._inspector_dirty = False
+        if hasattr(self, "save_device_btn"):
+            self.save_device_btn.configure(
+                text=self._t("inspector.save"), style="Secondary.TButton"
+            )
+
+    def _check_inspector_dirty(self) -> None:
+        if not hasattr(self, "save_device_btn"):
+            return
+        dirty = self._capture_inspector_snapshot() != getattr(self, "_inspector_baseline", ())
+        if dirty == self._inspector_dirty:
+            return
+        self._inspector_dirty = dirty
+        self.save_device_btn.configure(
+            text=self._t("inspector.save_dirty" if dirty else "inspector.save"),
+            style="Primary.TButton" if dirty else "Secondary.TButton",
+        )
+
 
     def _format_location(self, dev: Device) -> str:
         loc = dev.location.strip()
@@ -1062,13 +1245,16 @@ class DevicesViewMixin:
 
 
     def _copy_selected_device_row(self) -> None:
+        sel = self.tree.selection()
         self._copy_tree_rows(
             self.tree,
             DEVICE_TABLE_COLUMNS,
-            self.tree.selection(),
+            sel,
             include_header=False,
             label_name="device row",
         )
+        if sel and hasattr(self, "copy_row_btn"):
+            self._flash_copy_button(self.copy_row_btn, self._t("devices.copy_row"))
 
 
     def _on_tree_select(self, _event: object = None) -> None:
@@ -1138,6 +1324,7 @@ class DevicesViewMixin:
         self.edit_saved_var.set(True if dev.saved else True)
         self.edit_mobile_var.set(bool(dev.is_mobile))
         self._sync_location_entry_state()
+        self._mark_inspector_clean()
 
     @staticmethod
     def _format_latency_ms(latency_ms: float | None) -> str:
@@ -1658,6 +1845,7 @@ class DevicesViewMixin:
         self.edit_mobile_var.set(False)
         self._sync_location_entry_state()
         self._render_web_buttons(None)
+        self._mark_inspector_clean()
         self.name_entry.focus_set()
 
 

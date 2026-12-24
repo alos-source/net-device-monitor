@@ -516,3 +516,80 @@ class ThemeMixin:
                 anchor=tk.W, pady=(0, 10)
             )
         return outer, inner
+
+    def _attach_tooltip(
+        self,
+        widget: tk.Widget,
+        text_or_fn: object,
+        delay_ms: int = 450,
+    ) -> None:
+        """Attach a lightweight theme-aware hover tooltip to `widget`."""
+        state: dict[str, object] = {"after_id": None, "win": None}
+
+        def _hide(_event: object = None) -> None:
+            after_id = state.get("after_id")
+            if after_id is not None:
+                try:
+                    widget.after_cancel(str(after_id))
+                except Exception:
+                    pass
+                state["after_id"] = None
+            win = state.get("win")
+            if isinstance(win, tk.Toplevel):
+                try:
+                    win.destroy()
+                except Exception:
+                    pass
+                state["win"] = None
+
+        def _show() -> None:
+            state["after_id"] = None
+            try:
+                if not widget.winfo_exists():
+                    return
+                tip_text = str(text_or_fn() if callable(text_or_fn) else text_or_fn).strip()
+                if not tip_text:
+                    return
+                pal = self._palette  # type: ignore[attr-defined]
+                win = tk.Toplevel(widget)
+                win.wm_overrideredirect(True)
+                try:
+                    win.wm_attributes("-topmost", True)
+                except Exception:
+                    pass
+                x = widget.winfo_rootx() + min(24, max(8, widget.winfo_width() // 2))
+                y = widget.winfo_rooty() + widget.winfo_height() + 6
+                win.wm_geometry(f"+{x}+{y}")
+                frame = tk.Frame(
+                    win,
+                    bg=pal["surface"],
+                    highlightthickness=1,
+                    highlightbackground=pal["border"],
+                    bd=0,
+                )
+                frame.pack()
+                tk.Label(
+                    frame,
+                    text=tip_text,
+                    bg=pal["surface"],
+                    fg=pal["fg"],
+                    font=self.font_small,
+                    padx=8,
+                    pady=4,
+                    justify=tk.LEFT,
+                ).pack()
+                state["win"] = win
+            except tk.TclError:
+                _hide()
+
+        def _schedule(_event: object = None) -> None:
+            _hide()
+            try:
+                state["after_id"] = widget.after(delay_ms, _show)
+            except tk.TclError:
+                pass
+
+        widget.bind("<Enter>", _schedule, add="+")
+        widget.bind("<Leave>", _hide, add="+")
+        widget.bind("<ButtonPress>", _hide, add="+")
+        widget.bind("<Destroy>", _hide, add="+")

@@ -67,10 +67,22 @@ class HistoryViewMixin:
         ttk.Label(hist_filter_bar, text=self._t("devices.filter")).pack(side=tk.LEFT, padx=(0, 8))
         self.hist_search_var = tk.StringVar(value=self.db.settings.history_search_query)
         self.hist_search_var.trace_add("write", lambda *_: self._on_history_filter_changed())
+        hist_search_box = ttk.Frame(hist_filter_bar)
+        hist_search_box.pack(side=tk.LEFT, padx=(0, 12))
         self.hist_search_entry = ttk.Entry(
-            hist_filter_bar, textvariable=self.hist_search_var, width=24
+            hist_search_box, textvariable=self.hist_search_var, width=24
         )
-        self.hist_search_entry.pack(side=tk.LEFT, padx=(0, 12))
+        self.hist_search_entry.pack(side=tk.LEFT)
+        self.hist_clear_search_btn = ttk.Button(
+            hist_search_box,
+            text="✕",
+            width=2,
+            style="Secondary.TButton",
+            command=lambda: self.hist_search_var.set(""),
+        )
+        self._attach_tooltip(self.hist_clear_search_btn, lambda: self._t("tip.clear_filter"))
+        if self.hist_search_var.get():
+            self.hist_clear_search_btn.pack(side=tk.LEFT, padx=(2, 0))
 
         ttk.Label(hist_filter_bar, text=self._t("history.type")).pack(side=tk.LEFT, padx=(0, 8))
         initial_type = self.db.settings.history_type_filter or "ALL"
@@ -167,6 +179,42 @@ class HistoryViewMixin:
         self.hist_tree.grid(row=0, column=0, sticky="nsew")
         hist_scroll_y.grid(row=0, column=1, sticky="ns")
         hist_scroll_x.grid(row=1, column=0, sticky="ew")
+
+        # Guided Empty State overlay for History table
+        self._history_empty_frame = tk.Frame(
+            table_frame,
+            bg=self._palette["surface"],
+            highlightthickness=1,
+            highlightbackground=self._palette["border"],
+            padx=24,
+            pady=18,
+        )
+        self._history_empty_title_var = tk.StringVar(value="")
+        self._history_empty_desc_var = tk.StringVar(value="")
+        self._history_empty_title_lbl = tk.Label(
+            self._history_empty_frame,
+            textvariable=self._history_empty_title_var,
+            font=self.font_card_title,
+            bg=self._palette["surface"],
+            fg=self._palette["fg"],
+        )
+        self._history_empty_title_lbl.pack(pady=(0, 4))
+        self._history_empty_desc_lbl = tk.Label(
+            self._history_empty_frame,
+            textvariable=self._history_empty_desc_var,
+            font=self.font_small,
+            bg=self._palette["surface"],
+            fg=self._palette["fg_muted"],
+            wraplength=360,
+            justify=tk.CENTER,
+        )
+        self._history_empty_desc_lbl.pack(pady=(0, 10))
+        self._history_empty_clear_btn = ttk.Button(
+            self._history_empty_frame,
+            text=self._t("empty.clear_filters"),
+            style="Secondary.TButton",
+            command=self._clear_all_history_filters,
+        )
         self.hist_tree.bind("<Button-3>", self._on_hist_tree_right_click)
         self.hist_tree.bind("<Control-c>", lambda _e: self._copy_selected_history_row())
         self.hist_tree.bind("<Control-C>", lambda _e: self._copy_selected_history_row())
@@ -388,6 +436,50 @@ class HistoryViewMixin:
                 ),
                 tags=(evt.change_type,),
             )
+
+        if hasattr(self, "hist_clear_search_btn"):
+            if self.hist_search_var.get():
+                if not self.hist_clear_search_btn.winfo_manager():
+                    self.hist_clear_search_btn.pack(side=tk.LEFT, padx=(2, 0))
+            else:
+                self.hist_clear_search_btn.pack_forget()
+        self._update_history_empty_state(len(all_events), len(shown))
+
+    def _clear_all_history_filters(self) -> None:
+        self.hist_search_var.set("")
+        self.hist_type_var.set("ALL")
+        self._on_history_filter_changed()
+
+    def _update_history_empty_state(self, total: int, shown: int) -> None:
+        if not hasattr(self, "_history_empty_frame"):
+            return
+        if shown > 0:
+            self._history_empty_frame.place_forget()
+            return
+        if total == 0:
+            self._history_empty_title_var.set(self._t("empty.history_title"))
+            self._history_empty_desc_var.set(self._t("empty.history_desc"))
+            self._history_empty_clear_btn.pack_forget()
+        else:
+            self._history_empty_title_var.set(self._t("empty.history_filtered_title"))
+            self._history_empty_desc_var.set(
+                self._t("empty.history_filtered_desc", total=total)
+            )
+            if not self._history_empty_clear_btn.winfo_manager():
+                self._history_empty_clear_btn.pack()
+        self._history_empty_frame.place(relx=0.5, rely=0.52, anchor="center")
+
+    def _refresh_history_empty_theme(self) -> None:
+        if not hasattr(self, "_history_empty_frame") or not self._history_empty_frame.winfo_exists():
+            return
+        pal = self._palette
+        self._history_empty_frame.configure(
+            bg=pal["surface"],
+            highlightbackground=pal["border"],
+            highlightcolor=pal["border"],
+        )
+        self._history_empty_title_lbl.configure(bg=pal["surface"], fg=pal["fg"])
+        self._history_empty_desc_lbl.configure(bg=pal["surface"], fg=pal["fg_muted"])
 
 
     def _clear_history(self) -> None:
