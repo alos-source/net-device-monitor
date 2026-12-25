@@ -369,6 +369,56 @@ Ethernet adapter USB Lab NIC:
         self.assertIn("StringStruct('ProductName', 'Network Device Monitor')", rendered)
         self.assertIn("StringStruct('OriginalFilename', 'DeviceMonitor.exe')", rendered)
 
+    def test_netbios_ssdp_and_http_title_discovery_parsers(self) -> None:
+        from device_monitor.scanner import (
+            extract_http_title,
+            merge_device_info,
+            parse_netbios_status_response,
+            parse_ssdp_xml_description,
+        )
+
+        # 1. RFC 1002 NetBIOS NBSTAT response with a group name (skipped) + unique workstation name
+        header = b"\x00" * 56 + bytes([2])
+        group_entry = b"WORKGROUP      " + bytes([0x00]) + b"\x84\x00"  # Group bit set
+        host_entry = b"SYNOLOGY-NAS   " + bytes([0x00]) + b"\x04\x00"   # Unique workstation
+        self.assertEqual(
+            parse_netbios_status_response(header + group_entry + host_entry),
+            "SYNOLOGY-NAS",
+        )
+
+        # 2. HTTP <title> extraction & generic title filtering
+        self.assertEqual(
+            extract_http_title("<html><head><title>FRITZ!Box &amp; NAS</title></head></html>"),
+            "FRITZ!Box & NAS",
+        )
+        self.assertEqual(
+            extract_http_title("<html><title>404 Not Found</title></html>", server_header="nginx"),
+            "",
+        )
+        self.assertEqual(
+            extract_http_title("<html><title>Login</title></html>", server_header="Synology-DSM"),
+            "Synology-DSM",
+        )
+
+        # 3. SSDP / UPnP XML description parser (with XML namespace)
+        sample_xml = """<?xml version="1.0"?>
+        <root xmlns="urn:schemas-upnp-org:device-1-0">
+          <device>
+            <friendlyName>Living Room TV</friendlyName>
+            <modelName>QN90B</modelName>
+          </device>
+        </root>"""
+        self.assertEqual(parse_ssdp_xml_description(sample_xml), "Living Room TV (QN90B)")
+
+        # 4. Merge & Device.display_name fallback
+        self.assertEqual(merge_device_info("FRITZ!Box 7590", "FRITZ!Box"), "FRITZ!Box 7590")
+        self.assertEqual(
+            merge_device_info("Proxmox Host", "Proxmox VE"),
+            "Proxmox Host · Proxmox VE",
+        )
+        dev = Device(mac="AA:BB:CC:11:22:33", device_info="FRITZ!Box 7590")
+        self.assertEqual(dev.display_name, "(FRITZ!Box 7590)")
+
 
 if __name__ == "__main__":
     unittest.main()

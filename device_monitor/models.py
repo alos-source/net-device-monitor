@@ -92,6 +92,7 @@ class Device:
     location: str = ""
     is_mobile: bool = False
     latency_ms: float | None = None
+    device_info: str = ""
 
     @property
     def display_name(self) -> str:
@@ -99,6 +100,8 @@ class Device:
             return self.name.strip()
         if self.hostname.strip():
             return f"({self.hostname.strip()})"
+        if self.device_info.strip():
+            return f"({self.device_info.strip()})"
         return "<Unnamed Device>"
 
     @property
@@ -146,6 +149,7 @@ class Device:
                 if data.get("latency_ms") is not None
                 else None
             ),
+            device_info=str(data.get("device_info", "")),
         )
 
 

@@ -68,7 +68,14 @@ def _read_pyproject_version(repo_root: Path = APP_DIR) -> str:
 
 
 def _load_generated_build_info() -> dict[str, str]:
-    """Load build-time generated metadata from device_monitor._build_info if present."""
+    """Load build-time generated metadata from device_monitor._build_info when packaged.
+
+    Source checkouts always resolve live version & Git metadata instead of a potentially
+    stale local `_build_info.py` left over from an earlier `build.ps1` run.
+    """
+    is_packaged = bool(getattr(sys, "frozen", False) or "__compiled__" in globals())
+    if not is_packaged:
+        return {}
     try:
         from . import _build_info as generated  # type: ignore[import-not-found]
 

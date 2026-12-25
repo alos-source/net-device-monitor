@@ -60,6 +60,8 @@ from .scanner import (
     detect_local_ip_and_subnet,
     list_local_ipv4_adapters,
     ping_host_with_latency,
+    probe_http_title,
+    resolve_hostname,
     scan_device_ports,
     scan_network,
     send_wol_magic_packet,
@@ -1484,6 +1486,8 @@ class DeviceMonitorApp(
                     return
                 is_online = alive or bool(open_ports)
                 is_dhcp = ip in dhcp_servers
+                hostname = resolve_hostname(ip) if is_online else ""
+                device_info = probe_http_title(ip, open_ports, timeout=0.45) if (is_online and open_ports) else ""
                 self._run_on_ui(
                     self._on_single_rescan_done,
                     mac,
@@ -1492,6 +1496,8 @@ class DeviceMonitorApp(
                     open_ports,
                     is_dhcp,
                     latency_ms,
+                    hostname,
+                    device_info,
                 )
             except Exception as exc:
                 self._run_on_ui(self._on_single_rescan_error, ip, str(exc))
@@ -1523,6 +1529,8 @@ class DeviceMonitorApp(
         open_ports: list[int],
         is_dhcp: bool = False,
         latency_ms: float | None = None,
+        hostname: str = "",
+        device_info: str = "",
     ) -> None:
         self._finish_rescan_ui()
         dev = self.db.devices.get(mac)
@@ -1536,6 +1544,8 @@ class DeviceMonitorApp(
             open_ports=open_ports,
             is_dhcp_server=is_dhcp,
             latency_ms=latency_ms,
+            hostname=hostname,
+            device_info=device_info,
         )
         self._refresh_device_table()
         if events:

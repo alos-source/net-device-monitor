@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import html
+import http.client
 import ipaddress
 import os
 import re
 import socket
+import ssl
 import struct
 import subprocess
 import time
 from typing import Callable
+import urllib.parse
+import xml.etree.ElementTree as ET
 
-from .models import is_valid_mac, normalize_mac
+from .models import HTTPS_PORTS, RDP_PORTS, SSH_PORTS, WEB_PORTS, is_valid_mac, normalize_mac
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 
@@ -571,13 +576,309 @@ def scan_device_ports(ip: str, ports: list[int], timeout: float = 0.35) -> list[
     return sorted(open_ports)
 
 
-def resolve_hostname(ip: str) -> str:
-    """Attempt quick reverse DNS resolution for `ip`."""
+NETBIOS_NODE_STATUS_QUERY = (
+    b"\xa1\x2b"  # Transaction ID
+    b"\x00\x00"  # Flags: standard query
+    b"\x00\x01"  # Questions: 1
+    b"\x00\x00\x00\x00\x00\x00"  # Answer/Auth/Additional RRs: 0
+    b"\x20CKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\x00"  # Wildcard "*" encoded name
+    b"\x00\x21"  # Type: NBSTAT (0x0021)
+    b"\x00\x01"  # Class: IN
+)
+
+
+def parse_netbios_status_response(data: bytes) -> str:
+    """Parse an RFC 1002 NetBIOS NBSTAT response and return the primary unique machine name."""
+    if len(data) < 57:
+        return ""
+    num_names = data[56]
+    offset = 57
+    fallback_name = ""
+    for _ in range(num_names):
+        if offset + 18 > len(data):
+            break
+        raw_name = data[offset : offset + 15]
+        suffix = data[offset + 15]
+        flags = struct.unpack("!H", data[offset + 16 : offset + 18])[0]
+        offset += 18
+        is_group = bool(flags & 0x8000)
+        if is_group:
+            continue
+        name = raw_name.decode("ascii", errors="ignore").strip()
+        if not name or name.startswith("__"):
+            continue
+        if suffix == 0x00:  # Workstation Service (primary machine name)
+            return name
+        if suffix == 0x20 and not fallback_name:  # File Server Service
+            fallback_name = name
+    return fallback_name
+
+
+def probe_netbios_name(ip: str, timeout: float = 0.25) -> str:
+    """Query NetBIOS Node Status (UDP 137) on `ip` to resolve Windows/Samba hostnames."""
     try:
-        name, _, _ = socket.gethostbyaddr(ip)
-        return name
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(timeout)
+            sock.sendto(NETBIOS_NODE_STATUS_QUERY, (ip, 137))
+            data, _addr = sock.recvfrom(1024)
+            return parse_netbios_status_response(data)
     except Exception:
         return ""
+
+
+_HTML_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+_GENERIC_HTTP_TITLES = {
+    "index",
+    "index of /",
+    "home",
+    "login",
+    "sign in",
+    "welcome",
+    "redirecting",
+    "redirecting...",
+    "moved permanently",
+    "301 moved permanently",
+    "302 found",
+    "400 bad request",
+    "401 unauthorized",
+    "403 forbidden",
+    "404 not found",
+    "error",
+    "document",
+    "untitled",
+}
+
+
+def extract_http_title(body: str, server_header: str = "") -> str:
+    """Extract a clean, non-generic HTML `<title>` (or fallback `Server` banner)."""
+    match = _HTML_TITLE_RE.search(body or "")
+    if match:
+        cleaned = " ".join(html.unescape(match.group(1)).split()).strip()
+        if cleaned and cleaned.lower() not in _GENERIC_HTTP_TITLES and len(cleaned) >= 2:
+            return cleaned[:80]
+    srv = " ".join((server_header or "").split()).strip()
+    if srv and srv.lower() not in {"nginx", "apache", "lighttpd", "httpd", "cloudflare"}:
+        return srv[:60]
+    return ""
+
+
+def _fetch_http_snippet(ip: str, port: int, use_https: bool, timeout: float = 0.5) -> tuple[str, str]:
+    """Fetch up to 8 KB of an HTTP/HTTPS response and return `(body_text, server_header)`."""
+    conn: http.client.HTTPConnection | None = None
+    try:
+        if use_https:
+            ctx = ssl._create_unverified_context()
+            conn = http.client.HTTPSConnection(ip, port, timeout=timeout, context=ctx)
+        else:
+            conn = http.client.HTTPConnection(ip, port, timeout=timeout)
+        conn.request("GET", "/", headers={"Host": ip, "User-Agent": "DeviceMonitor/1.0", "Connection": "close"})
+        resp = conn.getresponse()
+        # Follow a single local redirect (e.g. HTTP -> HTTPS or / -> /login)
+        if resp.status in (301, 302, 303, 307, 308):
+            loc = (resp.getheader("Location") or "").strip()
+            server_hdr = resp.getheader("Server") or ""
+            resp.read(512)
+            if loc:
+                parsed = urllib.parse.urlparse(loc)
+                target_path = parsed.path or "/"
+                if parsed.query:
+                    target_path = f"{target_path}?{parsed.query}"
+                if not parsed.netloc or parsed.hostname == ip:
+                    next_https = parsed.scheme == "https" if parsed.scheme else use_https
+                    next_port = parsed.port or (443 if next_https else 80) if parsed.scheme else port
+                    conn.close()
+                    if next_https:
+                        ctx = ssl._create_unverified_context()
+                        conn = http.client.HTTPSConnection(ip, next_port, timeout=timeout, context=ctx)
+                    else:
+                        conn = http.client.HTTPConnection(ip, next_port, timeout=timeout)
+                    conn.request("GET", target_path, headers={"Host": ip, "User-Agent": "DeviceMonitor/1.0", "Connection": "close"})
+                    resp = conn.getresponse()
+                else:
+                    return "", server_hdr
+        server_hdr = resp.getheader("Server") or ""
+        raw = resp.read(8192)
+        return raw.decode("utf-8", errors="replace"), server_hdr
+    except Exception:
+        return "", ""
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def probe_http_title(ip: str, open_ports: list[int], timeout: float = 0.5) -> str:
+    """Probe already-open web ports on `ip` and return the first meaningful HTML `<title>`."""
+    web_candidates = [
+        p for p in open_ports if p not in RDP_PORTS and p not in SSH_PORTS
+    ]
+    web_candidates.sort(key=lambda p: (0 if p in WEB_PORTS else 1, p))
+    for port in web_candidates[:3]:
+        use_https = port in HTTPS_PORTS or str(port).endswith("43")
+        body, server_hdr = _fetch_http_snippet(ip, port, use_https=use_https, timeout=timeout)
+        title = extract_http_title(body, server_header=server_hdr)
+        if title:
+            return title
+    return ""
+
+
+def parse_ssdp_xml_description(xml_text: str) -> str:
+    """Extract `<friendlyName>` and `<modelName>` from a UPnP device XML description."""
+    if not xml_text or "<" not in xml_text:
+        return ""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return ""
+
+    friendly = ""
+    model = ""
+    for elem in root.iter():
+        tag = elem.tag.rsplit("}", 1)[-1].lower()
+        text = " ".join((elem.text or "").split()).strip()
+        if not text:
+            continue
+        if tag == "friendlyname" and not friendly:
+            friendly = text
+        elif tag == "modelname" and not model:
+            model = text
+        if friendly and model:
+            break
+
+    if friendly and model and model.lower() not in friendly.lower():
+        return f"{friendly} ({model})"[:80]
+    return (friendly or model)[:80]
+
+
+def _fetch_ssdp_location_info(location_url: str, timeout: float = 0.45) -> str:
+    """Fetch a local UPnP XML description URL (capped at 16 KB) and extract its device name."""
+    parsed = urllib.parse.urlparse(location_url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return ""
+    conn: http.client.HTTPConnection | None = None
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        path = parsed.path or "/"
+        if parsed.query:
+            path = f"{path}?{parsed.query}"
+        if parsed.scheme == "https":
+            conn = http.client.HTTPSConnection(
+                parsed.hostname, port, timeout=timeout, context=ssl._create_unverified_context()
+            )
+        else:
+            conn = http.client.HTTPConnection(parsed.hostname, port, timeout=timeout)
+        conn.request("GET", path, headers={"User-Agent": "DeviceMonitor/1.0", "Connection": "close"})
+        resp = conn.getresponse()
+        if resp.status != 200:
+            return ""
+        raw = resp.read(16384)
+        return parse_ssdp_xml_description(raw.decode("utf-8", errors="replace"))
+    except Exception:
+        return ""
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def discover_ssdp_devices(
+    local_ip: str = "",
+    target_network: ipaddress.IPv4Network | None = None,
+    timeout: float = 0.55,
+) -> dict[str, str]:
+    """Send a single SSDP/UPnP multicast M-SEARCH (UDP 1900) and map responding IPs to device info."""
+    msearch = (
+        "M-SEARCH * HTTP/1.1\r\n"
+        "HOST: 239.255.255.250:1900\r\n"
+        'MAN: "ssdp:discover"\r\n'
+        "MX: 1\r\n"
+        "ST: ssdp:all\r\n\r\n"
+    ).encode("ascii")
+
+    ip_locations: dict[str, str] = {}
+    ip_servers: dict[str, str] = {}
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sock:
+            sock.settimeout(0.15)
+            if local_ip and not local_ip.startswith("127."):
+                try:
+                    sock.bind((local_ip, 0))
+                except OSError:
+                    pass
+            sock.sendto(msearch, ("239.255.255.250", 1900))
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                try:
+                    data, addr = sock.recvfrom(2048)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                sender_ip = addr[0]
+                if target_network is not None:
+                    try:
+                        if ipaddress.IPv4Address(sender_ip) not in target_network:
+                            continue
+                    except ipaddress.AddressValueError:
+                        continue
+                text = data.decode("utf-8", errors="replace")
+                for line in text.splitlines():
+                    low = line.lower()
+                    if low.startswith("location:") and sender_ip not in ip_locations:
+                        ip_locations[sender_ip] = line.split(":", 1)[1].strip()
+                    elif low.startswith("server:") and sender_ip not in ip_servers:
+                        ip_servers[sender_ip] = line.split(":", 1)[1].strip()
+    except Exception:
+        return {}
+
+    results: dict[str, str] = {}
+    if ip_locations:
+        with ThreadPoolExecutor(max_workers=min(8, len(ip_locations))) as pool:
+            futs = {
+                pool.submit(_fetch_ssdp_location_info, url): ip
+                for ip, url in ip_locations.items()
+            }
+            for fut in as_completed(futs):
+                ip = futs[fut]
+                try:
+                    desc = fut.result()
+                    if desc:
+                        results[ip] = desc
+                except Exception:
+                    pass
+
+    for ip, srv in ip_servers.items():
+        if ip not in results and srv:
+            results[ip] = srv[:80]
+    return results
+
+
+def merge_device_info(ssdp_info: str = "", http_title: str = "") -> str:
+    """Combine SSDP/UPnP description and HTTP `<title>` into one concise info string."""
+    s = (ssdp_info or "").strip()
+    h = (http_title or "").strip()
+    if s and h:
+        if h.lower() in s.lower():
+            return s
+        if s.lower() in h.lower():
+            return h
+        return f"{s} · {h}"[:100]
+    return (s or h)[:100]
+
+
+def resolve_hostname(ip: str) -> str:
+    """Attempt quick reverse DNS resolution for `ip`, falling back to NetBIOS (UDP 137)."""
+    try:
+        name, _, _ = socket.gethostbyaddr(ip)
+        if name and name != ip:
+            return name
+    except Exception:
+        pass
+    return probe_netbios_name(ip, timeout=0.25)
 
 
 def scan_network(
@@ -648,8 +949,16 @@ def scan_network(
     scan_local_ip = resolve_local_ip_for_network(
         network, adapters=adapters, fallback_ip=local_ip
     )
-    dhcp_servers = detect_dhcp_servers(local_ip=scan_local_ip, target_network=network)
-    ip_to_mac = read_arp_table(target_network=network, raise_on_error=True)
+    with ThreadPoolExecutor(max_workers=2) as meta_pool:
+        dhcp_fut = meta_pool.submit(
+            detect_dhcp_servers, local_ip=scan_local_ip, target_network=network
+        )
+        ssdp_fut = meta_pool.submit(
+            discover_ssdp_devices, local_ip=scan_local_ip, target_network=network
+        )
+        ip_to_mac = read_arp_table(target_network=network, raise_on_error=True)
+        dhcp_servers = dhcp_fut.result()
+        ssdp_info_by_ip = ssdp_fut.result()
 
     # Also include known_ips from outside the subnet if present in ARP
     if known_ips:
@@ -690,6 +999,11 @@ def scan_network(
     def _inspect_device(mac: str, ip_str: str) -> dict:
         open_ports = scan_device_ports(ip_str, ports, timeout=0.35)
         hostname = resolve_hostname(ip_str)
+        http_title = probe_http_title(ip_str, open_ports, timeout=0.45) if open_ports else ""
+        device_info = merge_device_info(
+            ssdp_info=ssdp_info_by_ip.get(ip_str, ""),
+            http_title=http_title,
+        )
         return {
             "mac": mac,
             "ip": ip_str,
@@ -697,6 +1011,7 @@ def scan_network(
             "open_ports": open_ports,
             "is_dhcp_server": ip_str in dhcp_servers,
             "latency_ms": ip_to_latency.get(ip_str),
+            "device_info": device_info,
         }
 
     completed_devs = 0

@@ -540,7 +540,7 @@ class DevicesViewMixin:
 
         # Cross-environment sightings (first / last seen per environment)
         ttk.Label(editor_card, text=self._t("inspector.seen_in"), style="Card.TLabel").grid(
-            row=12, column=0, sticky=tk.NW, pady=(0, 6), padx=(0, 8)
+            row=12, column=0, sticky=tk.NW, pady=(0, 4), padx=(0, 8)
         )
         self.edit_seen_in_var = tk.StringVar(value="—")
         ttk.Label(
@@ -548,10 +548,23 @@ class DevicesViewMixin:
             textvariable=self.edit_seen_in_var,
             style="CardMuted.TLabel",
             justify=tk.LEFT,
-        ).grid(row=12, column=1, columnspan=2, sticky=tk.W, pady=(0, 6))
+        ).grid(row=12, column=1, columnspan=2, sticky=tk.W, pady=(0, 4))
+
+        # Detected Info (SSDP / UPnP / HTTP <title>)
+        ttk.Label(editor_card, text=self._t("inspector.info"), style="Card.TLabel").grid(
+            row=13, column=0, sticky=tk.NW, pady=(0, 6), padx=(0, 8)
+        )
+        self.edit_device_info_var = tk.StringVar(value="—")
+        ttk.Label(
+            editor_card,
+            textvariable=self.edit_device_info_var,
+            style="CardMuted.TLabel",
+            wraplength=220,
+            justify=tk.LEFT,
+        ).grid(row=13, column=1, columnspan=2, sticky=tk.W, pady=(0, 6))
 
         flags_row = ttk.Frame(editor_card, style="CardBody.TFrame")
-        flags_row.grid(row=13, column=0, columnspan=3, sticky="ew", pady=(0, 6))
+        flags_row.grid(row=14, column=0, columnspan=3, sticky="ew", pady=(0, 6))
         self.edit_saved_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(
             flags_row,
@@ -570,7 +583,7 @@ class DevicesViewMixin:
 
         # Secondary actions (primary action on this view is Scan Network)
         btn_row1 = ttk.Frame(editor_card, style="CardBody.TFrame")
-        btn_row1.grid(row=14, column=0, columnspan=3, sticky="ew", pady=(0, 4))
+        btn_row1.grid(row=15, column=0, columnspan=3, sticky="ew", pady=(0, 4))
         btn_row1.columnconfigure(0, weight=1)
         btn_row1.columnconfigure(1, weight=1)
 
@@ -606,7 +619,7 @@ class DevicesViewMixin:
         self.rescan_btn.grid(row=0, column=1, sticky="ew", padx=(4, 0))
 
         btn_row2 = ttk.Frame(editor_card, style="CardBody.TFrame")
-        btn_row2.grid(row=15, column=0, columnspan=3, sticky="ew", pady=(0, 2))
+        btn_row2.grid(row=16, column=0, columnspan=3, sticky="ew", pady=(0, 2))
         btn_row2.columnconfigure(0, weight=1)
         btn_row2.columnconfigure(1, weight=1)
 
@@ -1042,7 +1055,7 @@ class DevicesViewMixin:
                 dhcp_token = "dhcp" if dev.is_dhcp_server else ""
                 mobile_token = "mobile personal" if dev.is_mobile else ""
                 haystack = (
-                    f"{dev.name} {dev.hostname} {dev.location} {mobile_token} "
+                    f"{dev.name} {dev.hostname} {dev.device_info} {dev.location} {mobile_token} "
                     f"{dev.mac} {dev.manufacturer} {dev.ip} {ports_str} "
                     f"{dev.notes} {dhcp_token}"
                 ).lower()
@@ -1321,6 +1334,7 @@ class DevicesViewMixin:
         self.edit_notes_var.set(dev.notes)
         self._update_latency_display(dev.latency_ms if dev.online else None)
         self.edit_seen_in_var.set(self._format_environment_sightings(dev))
+        self.edit_device_info_var.set(dev.device_info or "—")
         self.edit_saved_var.set(True if dev.saved else True)
         self.edit_mobile_var.set(bool(dev.is_mobile))
         self._sync_location_entry_state()
@@ -1841,6 +1855,7 @@ class DevicesViewMixin:
         self.edit_location_var.set("")
         self.edit_notes_var.set("")
         self.edit_seen_in_var.set("—")
+        self.edit_device_info_var.set("—")
         self.edit_saved_var.set(True)
         self.edit_mobile_var.set(False)
         self._sync_location_entry_state()

@@ -929,6 +929,7 @@ class DeviceDatabase:
                 seen_macs.add(mac)
 
                 existing = self.devices.get(mac)
+                device_info = str(item.get("device_info", "") or "").strip()
                 has_dhcp_key = "is_dhcp_server" in item
                 is_dhcp_server = (
                     bool(item["is_dhcp_server"])
@@ -961,6 +962,7 @@ class DeviceDatabase:
                             online=True,
                             is_dhcp_server=is_dhcp_server,
                             latency_ms=latency_ms,
+                            device_info=device_info,
                             first_seen=ts,
                             last_seen=ts,
                             last_changed=ts,
@@ -979,6 +981,7 @@ class DeviceDatabase:
                             online=True,
                             is_dhcp_server=is_dhcp_server,
                             latency_ms=latency_ms,
+                            device_info=device_info,
                             first_seen=ts,
                             last_seen=ts,
                             last_changed=ts,
@@ -1102,9 +1105,11 @@ class DeviceDatabase:
                     )
                     new_events.append(evt)
 
-                # 5. Update hostname & ping latency if resolved
+                # 5. Update hostname, detected device info & ping latency if resolved
                 if hostname and hostname != existing.hostname:
                     existing.hostname = hostname
+                if device_info and device_info != existing.device_info:
+                    existing.device_info = device_info
                 if "latency_ms" in item:
                     existing.latency_ms = latency_ms
 
@@ -1166,6 +1171,8 @@ class DeviceDatabase:
         open_ports: list[int],
         is_dhcp_server: bool = False,
         latency_ms: float | None = None,
+        hostname: str = "",
+        device_info: str = "",
     ) -> list[ChangeEvent]:
         """Update only a single rescanned device without touching other devices' timestamps."""
         norm_mac = normalize_mac(mac)
@@ -1255,6 +1262,10 @@ class DeviceDatabase:
                     new_events.append(evt)
 
                 existing.latency_ms = latency_ms
+                if hostname and hostname != existing.hostname:
+                    existing.hostname = hostname
+                if device_info and device_info != existing.device_info:
+                    existing.device_info = device_info
                 existing.last_seen = ts
                 if device_changes:
                     existing.last_changed = ts

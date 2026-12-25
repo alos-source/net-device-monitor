@@ -155,6 +155,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "inspector.dhcp_offline": "Last known DHCP Server (Offline)",
         "inspector.dhcp_no": "No",
         "inspector.seen_in": "Seen in:",
+        "inspector.info": "Detected Info:",
         # Web & Port Access card
         "web.title": "Web & Port Access",
         "web.empty": "Select a device in the table to inspect open ports and launch management interfaces.",
@@ -456,6 +457,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "inspector.dhcp_offline": "Letzter DHCP-Server (Offline)",
         "inspector.dhcp_no": "Nein",
         "inspector.seen_in": "Gesehen in:",
+        "inspector.info": "Erkannte Info:",
         # Web & Port Access card
         "web.title": "Web- & Portzugriff",
         "web.empty": "Wähle ein Gerät in der Tabelle aus, um offene Ports und Verwaltungsoberflächen anzuzeigen.",
