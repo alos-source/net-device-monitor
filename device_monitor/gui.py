@@ -922,6 +922,8 @@ class DeviceMonitorApp(
         self.ports_var.set(", ".join(map(str, s.ports)))
         self.ports_error_var.set("")
         self.auto_scan_var.set(s.auto_scan_enabled)
+        if hasattr(self, "extended_discovery_var"):
+            self.extended_discovery_var.set(s.extended_discovery)
         self.interval_var.set(self._sec_to_interval_label(s.scan_interval_sec))
         self.toast_var.set(s.toast_notifications)
 
@@ -1359,11 +1361,17 @@ class DeviceMonitorApp(
 
         ports = list(self.db.settings.ports)
         known_ips = [d.ip for d in self.db.devices.values() if d.ip]
-        self.logger.info("Starting network scan on subnet=%s (%d ports)", subnet or "auto", len(ports))
+        extended_discovery = bool(self.db.settings.extended_discovery)
+        self.logger.info(
+            "Starting network scan on subnet=%s (%d ports, extended_discovery=%s)",
+            subnet or "auto",
+            len(ports),
+            extended_discovery,
+        )
 
         threading.Thread(
             target=self._scan_worker,
-            args=(subnet, ports, known_ips),
+            args=(subnet, ports, known_ips, extended_discovery),
             daemon=True,
         ).start()
 
@@ -1380,7 +1388,11 @@ class DeviceMonitorApp(
             self.logger.info("User requested device rescan cancellation.")
 
     def _scan_worker(
-        self, subnet: str, ports: list[int], known_ips: list[str]
+        self,
+        subnet: str,
+        ports: list[int],
+        known_ips: list[str],
+        extended_discovery: bool = True,
     ) -> None:
         def on_progress(msg: str, frac: float) -> None:
             self._run_on_ui(self._update_scan_progress, msg, frac)
@@ -1392,6 +1404,7 @@ class DeviceMonitorApp(
                 known_ips=known_ips,
                 progress_callback=on_progress,
                 cancel_check=lambda: self._cancel_scan,
+                extended_discovery=extended_discovery,
             )
             self._run_on_ui(self._on_scan_complete, results, self._cancel_scan)
         except Exception as exc:
@@ -1459,6 +1472,7 @@ class DeviceMonitorApp(
         ip = dev.ip
         mac = dev.mac
         ports = list(self.db.settings.ports)
+        extended_discovery = bool(self.db.settings.extended_discovery)
         self._is_rescanning = True
         self._cancel_rescan = False
         self.rescan_btn.configure(state=tk.DISABLED, text=self._t("inspector.rescanning"))
@@ -1486,8 +1500,14 @@ class DeviceMonitorApp(
                     return
                 is_online = alive or bool(open_ports)
                 is_dhcp = ip in dhcp_servers
-                hostname = resolve_hostname(ip) if is_online else ""
-                device_info = probe_http_title(ip, open_ports, timeout=0.45) if (is_online and open_ports) else ""
+                hostname = (
+                    resolve_hostname(ip, use_netbios=extended_discovery) if is_online else ""
+                )
+                device_info = (
+                    probe_http_title(ip, open_ports, timeout=0.45)
+                    if (is_online and extended_discovery and open_ports)
+                    else ""
+                )
                 self._run_on_ui(
                     self._on_single_rescan_done,
                     mac,
@@ -1594,6 +1614,8 @@ class DeviceMonitorApp(
 
     def _sync_settings_from_ui(self) -> None:
         self.db.settings.auto_scan_enabled = self.auto_scan_var.get()
+        if hasattr(self, "extended_discovery_var"):
+            self.db.settings.extended_discovery = self.extended_discovery_var.get()
         self.db.settings.toast_notifications = self.toast_var.get()
         self.db.settings.scan_interval_sec = INTERVAL_OPTIONS.get(
             self.interval_var.get(), 300

@@ -646,6 +646,11 @@ _GENERIC_HTTP_TITLES = {
     "error",
     "document",
     "untitled",
+    "anmeldung",
+    "startseite",
+    "willkommen",
+    "weiterleitung",
+    "fehler",
 }
 
 
@@ -1116,15 +1121,15 @@ def discover_mdns_devices(
     return ip_to_hostname, ip_to_info
 
 
-def resolve_hostname(ip: str) -> str:
-    """Attempt quick reverse DNS resolution for `ip`, falling back to NetBIOS (UDP 137)."""
+def resolve_hostname(ip: str, use_netbios: bool = True) -> str:
+    """Attempt quick reverse DNS resolution for `ip`, optionally falling back to NetBIOS (UDP 137)."""
     try:
         name, _, _ = socket.gethostbyaddr(ip)
         if name and name != ip:
             return name
     except Exception:
         pass
-    return probe_netbios_name(ip, timeout=0.25)
+    return probe_netbios_name(ip, timeout=0.25) if use_netbios else ""
 
 
 def scan_network(
@@ -1133,6 +1138,7 @@ def scan_network(
     known_ips: list[str] | None = None,
     progress_callback: Callable[[str, float], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
+    extended_discovery: bool = True,
 ) -> list[dict]:
     """
     Perform a full network discovery and port scan on `subnet_str`:
@@ -1195,20 +1201,27 @@ def scan_network(
     scan_local_ip = resolve_local_ip_for_network(
         network, adapters=adapters, fallback_ip=local_ip
     )
-    with ThreadPoolExecutor(max_workers=3) as meta_pool:
-        dhcp_fut = meta_pool.submit(
-            detect_dhcp_servers, local_ip=scan_local_ip, target_network=network
-        )
-        ssdp_fut = meta_pool.submit(
-            discover_ssdp_devices, local_ip=scan_local_ip, target_network=network
-        )
-        mdns_fut = meta_pool.submit(
-            discover_mdns_devices, local_ip=scan_local_ip, target_network=network
-        )
+    if extended_discovery:
+        with ThreadPoolExecutor(max_workers=3) as meta_pool:
+            dhcp_fut = meta_pool.submit(
+                detect_dhcp_servers, local_ip=scan_local_ip, target_network=network
+            )
+            ssdp_fut = meta_pool.submit(
+                discover_ssdp_devices, local_ip=scan_local_ip, target_network=network
+            )
+            mdns_fut = meta_pool.submit(
+                discover_mdns_devices, local_ip=scan_local_ip, target_network=network
+            )
+            ip_to_mac = read_arp_table(target_network=network, raise_on_error=True)
+            dhcp_servers = dhcp_fut.result()
+            ssdp_info_by_ip = ssdp_fut.result()
+            mdns_host_by_ip, mdns_info_by_ip = mdns_fut.result()
+    else:
+        dhcp_servers = detect_dhcp_servers(local_ip=scan_local_ip, target_network=network)
         ip_to_mac = read_arp_table(target_network=network, raise_on_error=True)
-        dhcp_servers = dhcp_fut.result()
-        ssdp_info_by_ip = ssdp_fut.result()
-        mdns_host_by_ip, mdns_info_by_ip = mdns_fut.result()
+        ssdp_info_by_ip = {}
+        mdns_host_by_ip = {}
+        mdns_info_by_ip = {}
 
     # Also include known_ips from outside the subnet if present in ARP
     if known_ips:
@@ -1248,12 +1261,22 @@ def scan_network(
 
     def _inspect_device(mac: str, ip_str: str) -> dict:
         open_ports = scan_device_ports(ip_str, ports, timeout=0.35)
-        hostname = resolve_hostname(ip_str) or mdns_host_by_ip.get(ip_str, "")
-        http_title = probe_http_title(ip_str, open_ports, timeout=0.45) if open_ports else ""
-        device_info = merge_device_info(
-            ssdp_info=ssdp_info_by_ip.get(ip_str, ""),
-            mdns_info=mdns_info_by_ip.get(ip_str, ""),
-            http_title=http_title,
+        hostname = resolve_hostname(ip_str, use_netbios=extended_discovery)
+        if extended_discovery and not hostname:
+            hostname = mdns_host_by_ip.get(ip_str, "")
+        http_title = (
+            probe_http_title(ip_str, open_ports, timeout=0.45)
+            if (extended_discovery and open_ports)
+            else ""
+        )
+        device_info = (
+            merge_device_info(
+                ssdp_info=ssdp_info_by_ip.get(ip_str, ""),
+                mdns_info=mdns_info_by_ip.get(ip_str, ""),
+                http_title=http_title,
+            )
+            if extended_discovery
+            else ""
         )
         return {
             "mac": mac,

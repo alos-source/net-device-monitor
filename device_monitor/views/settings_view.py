@@ -320,6 +320,35 @@ class SettingsViewMixin:
 
         ttk.Separator(scan_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
 
+        ext_row = ttk.Frame(scan_card, style="CardBody.TFrame")
+        ext_row.pack(fill=tk.X, pady=(0, 10))
+        self.extended_discovery_var = tk.BooleanVar(
+            value=self.db.settings.extended_discovery
+        )
+        ttk.Checkbutton(
+            ext_row,
+            text=self._t("settings.enabled"),
+            variable=self.extended_discovery_var,
+            style="Card.TCheckbutton",
+            command=self._on_settings_changed,
+        ).pack(side=tk.RIGHT, padx=(12, 0))
+
+        ext_meta = ttk.Frame(ext_row, style="CardBody.TFrame")
+        ext_meta.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Label(
+            ext_meta, text=self._t("settings.ext_disc_title"), style="CardBold.TLabel"
+        ).pack(anchor=tk.W)
+        ext_desc_lbl = ttk.Label(
+            ext_meta,
+            text=self._t("settings.ext_disc_desc"),
+            style="CardMuted.TLabel",
+            justify=tk.LEFT,
+        )
+        ext_desc_lbl.pack(anchor=tk.W)
+        self._settings_desc_labels.append(ext_desc_lbl)
+
+        ttk.Separator(scan_card, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
+
         io_row = ttk.Frame(scan_card, style="CardBody.TFrame")
         io_row.pack(fill=tk.X)
         io_btns = ttk.Frame(io_row, style="CardBody.TFrame")

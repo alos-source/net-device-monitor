@@ -188,6 +188,7 @@ class AppSettings:
     ports: list[int] = field(default_factory=lambda: list(DEFAULT_PORTS))
     scan_interval_sec: int = 300
     auto_scan_enabled: bool = False
+    extended_discovery: bool = True
     toast_notifications: bool = True
     notify_unsaved_devices: bool = True
     subnet: str = ""  # Empty means auto-detect local /24 subnet
@@ -295,6 +296,7 @@ class AppSettings:
             ports=ports,
             scan_interval_sec=scan_interval_sec,
             auto_scan_enabled=bool(data.get("auto_scan_enabled", False)),
+            extended_discovery=bool(data.get("extended_discovery", True)),
             toast_notifications=bool(data.get("toast_notifications", True)),
             notify_unsaved_devices=bool(data.get("notify_unsaved_devices", True)),
             subnet=str(data.get("subnet", "")).strip(),
