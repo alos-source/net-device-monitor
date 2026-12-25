@@ -22,6 +22,7 @@ from .build_info import (
     normalize_environment,
 )
 from .models import AppSettings, ChangeEvent, Device, is_valid_mac, normalize_mac, now_iso
+from .vendors import is_randomized_mac
 
 LEGACY_DB_PATH = APP_DIR / "devices.json"
 DEFAULT_DB_PATH = get_app_data_dir() / "devices.json"
@@ -1001,6 +1002,7 @@ class DeviceDatabase:
                             saved=False,
                             ip=ip,
                             hostname=hostname,
+                            is_mobile=is_randomized_mac(mac),
                             open_ports=open_ports,
                             online=True,
                             is_dhcp_server=is_dhcp_server,

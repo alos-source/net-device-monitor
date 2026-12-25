@@ -201,9 +201,28 @@ class TestDatabase(unittest.TestCase):
             )
 
             # Unsaved device from Home should NOT be carried over
+            # (0xAA has the IEEE LAA bit set -> auto-flagged as Personal / Mobile on discovery)
             guest = office_db.devices["AA:BB:CC:DD:EE:11"]
             self.assertEqual(guest.name, "")
+            self.assertTrue(guest.is_mobile)
             self.assertEqual(guest.last_change_summary, "New device discovered at 10.0.0.43")
+
+            # Hardware OUI MAC stays non-mobile by default, and manual override on randomized MAC persists
+            office_db.upsert_manual_device(
+                mac="AA:BB:CC:DD:EE:11",
+                name="Fixed LXC",
+                ip="10.0.0.43",
+                location="Rack",
+                is_mobile=False,
+            )
+            office_db.apply_scan_results(
+                [
+                    {"mac": "AA:BB:CC:DD:EE:11", "ip": "10.0.0.43", "hostname": "", "open_ports": []},
+                    {"mac": "00:11:32:99:88:77", "ip": "10.0.0.44", "hostname": "", "open_ports": []},
+                ]
+            )
+            self.assertFalse(office_db.devices["AA:BB:CC:DD:EE:11"].is_mobile)
+            self.assertFalse(office_db.devices["00:11:32:99:88:77"].is_mobile)
 
             # Also recognized in Temporary mode without modifying Home
             temp_db = DeviceDatabase(
