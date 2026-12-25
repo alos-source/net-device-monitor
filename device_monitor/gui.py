@@ -56,8 +56,8 @@ from .models import (
 from .notifier import send_windows_toast
 from .scanner import (
     _ping_host,
-    detect_dhcp_servers,
     detect_local_ip_and_subnet,
+    get_ipconfig_dhcp_servers,
     list_local_ipv4_adapters,
     ping_host_with_latency,
     probe_http_title,
@@ -1494,7 +1494,7 @@ class DeviceMonitorApp(
                     self._run_on_ui(self._on_single_rescan_cancelled, ip)
                     return
                 self._run_on_ui(self.progress_var.set, 0.85)
-                dhcp_servers = detect_dhcp_servers(local_ip=self.local_ip)
+                dhcp_servers = get_ipconfig_dhcp_servers()
                 if self._cancel_rescan:
                     self._run_on_ui(self._on_single_rescan_cancelled, ip)
                     return
