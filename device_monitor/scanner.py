@@ -857,17 +857,263 @@ def discover_ssdp_devices(
     return results
 
 
-def merge_device_info(ssdp_info: str = "", http_title: str = "") -> str:
-    """Combine SSDP/UPnP description and HTTP `<title>` into one concise info string."""
-    s = (ssdp_info or "").strip()
-    h = (http_title or "").strip()
-    if s and h:
-        if h.lower() in s.lower():
-            return s
-        if s.lower() in h.lower():
-            return h
-        return f"{s} · {h}"[:100]
-    return (s or h)[:100]
+def merge_device_info(*parts: str, ssdp_info: str = "", http_title: str = "", mdns_info: str = "") -> str:
+    """Combine SSDP/UPnP, mDNS, and HTTP `<title>` snippets into one concise deduplicated string."""
+    raw_items = [p for p in (*parts, ssdp_info, mdns_info, http_title) if (p or "").strip()]
+    kept: list[str] = []
+    for raw in raw_items:
+        item = " ".join(raw.split()).strip()
+        if not item:
+            continue
+        low = item.lower()
+        if any(low in existing.lower() for existing in kept):
+            continue
+        # If this new item is a superset of an earlier shorter item, replace it
+        replaced = False
+        for idx, existing in enumerate(kept):
+            if existing.lower() in low:
+                kept[idx] = item
+                replaced = True
+                break
+        if not replaced:
+            kept.append(item)
+    return " · ".join(kept)[:120]
+
+
+MDNS_SERVICE_QUERIES: tuple[str, ...] = (
+    "_http._tcp.local",
+    "_ssh._tcp.local",
+    "_smb._tcp.local",
+    "_airplay._tcp.local",
+    "_ipp._tcp.local",
+    "_googlecast._tcp.local",
+    "_workstation._tcp.local",
+    "_device-info._tcp.local",
+)
+
+
+def _encode_dns_name(name: str) -> bytes:
+    out = bytearray()
+    for label in name.strip(".").split("."):
+        encoded = label.encode("utf-8", errors="ignore")[:63]
+        if encoded:
+            out.append(len(encoded))
+            out.extend(encoded)
+    out.append(0)
+    return bytes(out)
+
+
+def build_mdns_ptr_query(qname: str) -> bytes:
+    """Build an RFC 6762 mDNS PTR query with the QU (unicast-response) bit set."""
+    header = struct.pack("!HHHHHH", 0, 0, 1, 0, 0, 0)
+    # QTYPE=12 (PTR), QCLASS=0x8001 (IN + QU unicast-response bit)
+    question = _encode_dns_name(qname) + struct.pack("!HH", 12, 0x8001)
+    return header + question
+
+
+def _read_dns_name(data: bytes, offset: int) -> tuple[str, int]:
+    """Decode a DNS/mDNS domain name with RFC 1035 compression pointer support."""
+    labels: list[str] = []
+    pos = offset
+    end_offset = offset
+    jumped = False
+    jumps = 0
+    length = len(data)
+
+    while pos < length:
+        token = data[pos]
+        if token == 0:
+            if not jumped:
+                end_offset = pos + 1
+            break
+        if (token & 0xC0) == 0xC0:
+            if pos + 1 >= length or jumps >= 16:
+                end_offset = min(pos + 2, length)
+                break
+            pointer = ((token & 0x3F) << 8) | data[pos + 1]
+            if not jumped:
+                end_offset = pos + 2
+                jumped = True
+            pos = pointer
+            jumps += 1
+            continue
+        pos += 1
+        if pos + token > length:
+            end_offset = length
+            break
+        labels.append(data[pos : pos + token].decode("utf-8", errors="replace"))
+        pos += token
+        if not jumped:
+            end_offset = pos
+
+    return ".".join(labels), end_offset
+
+
+def parse_mdns_response(data: bytes, sender_ip: str = "") -> tuple[dict[str, str], dict[str, str]]:
+    """Parse an mDNS response packet and return `(ip_to_hostname, ip_to_info)` mappings."""
+    if len(data) < 12:
+        return {}, {}
+    try:
+        _txid, flags, qdcount, ancount, nscount, arcount = struct.unpack("!HHHHHH", data[:12])
+    except struct.error:
+        return {}, {}
+    # Must be a response packet (QR bit 0x8000 set)
+    if not (flags & 0x8000):
+        return {}, {}
+
+    offset = 12
+    for _ in range(qdcount):
+        _, offset = _read_dns_name(data, offset)
+        offset += 4
+        if offset > len(data):
+            return {}, {}
+
+    host_to_ip: dict[str, str] = {}
+    instance_to_host: dict[str, str] = {}
+    instance_to_txt: dict[str, str] = {}
+    ptr_instances: list[str] = []
+
+    total_rrs = ancount + nscount + arcount
+    for _ in range(total_rrs):
+        if offset >= len(data):
+            break
+        rr_name, offset = _read_dns_name(data, offset)
+        if offset + 10 > len(data):
+            break
+        rr_type, _rr_class, _ttl, rdlength = struct.unpack("!HHIH", data[offset : offset + 10])
+        offset += 10
+        rdata_end = offset + rdlength
+        if rdata_end > len(data):
+            break
+
+        if rr_type == 1 and rdlength == 4:  # A record
+            ip_str = socket.inet_ntoa(data[offset:rdata_end])
+            if rr_name and not ip_str.startswith("127."):
+                host_to_ip[rr_name.lower()] = ip_str
+        elif rr_type == 12:  # PTR record
+            target, _ = _read_dns_name(data, offset)
+            if target:
+                ptr_instances.append(target)
+        elif rr_type == 33 and rdlength >= 6:  # SRV record
+            target, _ = _read_dns_name(data, offset + 6)
+            if rr_name and target:
+                instance_to_host[rr_name.lower()] = target
+        elif rr_type == 16:  # TXT record
+            txt_pos = offset
+            kv: dict[str, str] = {}
+            while txt_pos < rdata_end:
+                slen = data[txt_pos]
+                txt_pos += 1
+                if slen == 0 or txt_pos + slen > rdata_end:
+                    break
+                entry = data[txt_pos : txt_pos + slen].decode("utf-8", errors="replace")
+                txt_pos += slen
+                if "=" in entry:
+                    k, v = entry.split("=", 1)
+                    k_low = k.strip().lower()
+                    v_clean = v.strip()
+                    if v_clean and k_low in {"fn", "md", "ty", "model", "product"}:
+                        kv[k_low] = v_clean
+            if kv and rr_name:
+                friendly = kv.get("fn") or kv.get("ty") or kv.get("product") or ""
+                model = kv.get("md") or kv.get("model") or ""
+                if friendly and model and model.lower() not in friendly.lower():
+                    instance_to_txt[rr_name.lower()] = f"{friendly} ({model})"
+                else:
+                    instance_to_txt[rr_name.lower()] = friendly or model
+
+        offset = rdata_end
+
+    ip_to_hostname: dict[str, str] = {}
+    ip_to_info: dict[str, str] = {}
+
+    for host_low, ip_str in host_to_ip.items():
+        if ip_str not in ip_to_hostname:
+            ip_to_hostname[ip_str] = host_low
+
+    for inst in set(ptr_instances) | set(instance_to_host.keys()) | set(instance_to_txt.keys()):
+        inst_low = inst.lower()
+        target_host = instance_to_host.get(inst_low, "")
+        ip_str = host_to_ip.get(target_host.lower(), "") if target_host else ""
+        if not ip_str and sender_ip and not sender_ip.startswith("127."):
+            ip_str = sender_ip
+        if not ip_str:
+            continue
+        if target_host and ip_str not in ip_to_hostname:
+            ip_to_hostname[ip_str] = target_host
+        info_val = instance_to_txt.get(inst_low, "")
+        if not info_val and "._" in inst:
+            label = inst.split("._", 1)[0].strip()
+            # Strip trailing MAC suffix common in _workstation._tcp (e.g. "server [aa:bb:cc:dd:ee:ff]")
+            label = re.sub(r"\s*\[[0-9a-fA-F:]{17}\]$", "", label).strip()
+            if label and not label.startswith("_"):
+                info_val = label
+        if info_val:
+            ip_to_info[ip_str] = merge_device_info(ip_to_info.get(ip_str, ""), info_val)
+
+    return ip_to_hostname, ip_to_info
+
+
+def discover_mdns_devices(
+    local_ip: str = "",
+    target_network: ipaddress.IPv4Network | None = None,
+    timeout: float = 0.55,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Send mDNS QU-bit service queries (224.0.0.251:5353) and collect local hostnames & info."""
+    ip_to_hostname: dict[str, str] = {}
+    ip_to_info: dict[str, str] = {}
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sock:
+            sock.settimeout(0.15)
+            if local_ip and not local_ip.startswith("127."):
+                try:
+                    sock.bind((local_ip, 0))
+                    sock.setsockopt(
+                        socket.IPPROTO_IP,
+                        socket.IP_MULTICAST_IF,
+                        socket.inet_aton(local_ip),
+                    )
+                except OSError:
+                    pass
+            for qname in MDNS_SERVICE_QUERIES:
+                try:
+                    sock.sendto(build_mdns_ptr_query(qname), ("224.0.0.251", 5353))
+                except OSError:
+                    pass
+
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                try:
+                    data, addr = sock.recvfrom(4096)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                sender_ip = addr[0]
+                hosts, infos = parse_mdns_response(data, sender_ip=sender_ip)
+                for ip_str, host in hosts.items():
+                    if target_network is not None:
+                        try:
+                            if ipaddress.IPv4Address(ip_str) not in target_network:
+                                continue
+                        except ipaddress.AddressValueError:
+                            continue
+                    if ip_str not in ip_to_hostname and host:
+                        ip_to_hostname[ip_str] = host
+                for ip_str, info in infos.items():
+                    if target_network is not None:
+                        try:
+                            if ipaddress.IPv4Address(ip_str) not in target_network:
+                                continue
+                        except ipaddress.AddressValueError:
+                            continue
+                    if info:
+                        ip_to_info[ip_str] = merge_device_info(
+                            ip_to_info.get(ip_str, ""), info
+                        )
+    except Exception:
+        return {}, {}
+    return ip_to_hostname, ip_to_info
 
 
 def resolve_hostname(ip: str) -> str:
@@ -949,16 +1195,20 @@ def scan_network(
     scan_local_ip = resolve_local_ip_for_network(
         network, adapters=adapters, fallback_ip=local_ip
     )
-    with ThreadPoolExecutor(max_workers=2) as meta_pool:
+    with ThreadPoolExecutor(max_workers=3) as meta_pool:
         dhcp_fut = meta_pool.submit(
             detect_dhcp_servers, local_ip=scan_local_ip, target_network=network
         )
         ssdp_fut = meta_pool.submit(
             discover_ssdp_devices, local_ip=scan_local_ip, target_network=network
         )
+        mdns_fut = meta_pool.submit(
+            discover_mdns_devices, local_ip=scan_local_ip, target_network=network
+        )
         ip_to_mac = read_arp_table(target_network=network, raise_on_error=True)
         dhcp_servers = dhcp_fut.result()
         ssdp_info_by_ip = ssdp_fut.result()
+        mdns_host_by_ip, mdns_info_by_ip = mdns_fut.result()
 
     # Also include known_ips from outside the subnet if present in ARP
     if known_ips:
@@ -998,10 +1248,11 @@ def scan_network(
 
     def _inspect_device(mac: str, ip_str: str) -> dict:
         open_ports = scan_device_ports(ip_str, ports, timeout=0.35)
-        hostname = resolve_hostname(ip_str)
+        hostname = resolve_hostname(ip_str) or mdns_host_by_ip.get(ip_str, "")
         http_title = probe_http_title(ip_str, open_ports, timeout=0.45) if open_ports else ""
         device_info = merge_device_info(
             ssdp_info=ssdp_info_by_ip.get(ip_str, ""),
+            mdns_info=mdns_info_by_ip.get(ip_str, ""),
             http_title=http_title,
         )
         return {

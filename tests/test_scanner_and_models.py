@@ -419,6 +419,41 @@ Ethernet adapter USB Lab NIC:
         dev = Device(mac="AA:BB:CC:11:22:33", device_info="FRITZ!Box 7590")
         self.assertEqual(dev.display_name, "(FRITZ!Box 7590)")
 
+    def test_mdns_query_and_response_parser(self) -> None:
+        import socket
+        import struct
+        from device_monitor.scanner import (
+            _encode_dns_name,
+            build_mdns_ptr_query,
+            parse_mdns_response,
+        )
+
+        # Verify QU (unicast-response) bit 0x8001 is set in mDNS PTR query
+        query = build_mdns_ptr_query("_googlecast._tcp.local")
+        self.assertGreater(len(query), 16)
+        qtype, qclass = struct.unpack("!HH", query[-4:])
+        self.assertEqual(qtype, 12)
+        self.assertEqual(qclass, 0x8001)
+
+        # Build a synthetic mDNS response with SRV + TXT (fn/md) + A records
+        header = struct.pack("!HHHHHH", 0, 0x8400, 0, 3, 0, 0)
+        inst_name = _encode_dns_name("Kitchen-Cast._googlecast._tcp.local")
+        host_name = _encode_dns_name("chromecast-kitchen.local")
+
+        srv_rdata = struct.pack("!HHH", 0, 0, 8009) + host_name
+        srv_rr = inst_name + struct.pack("!HHIH", 33, 1, 120, len(srv_rdata)) + srv_rdata
+
+        txt_items = [b"fn=Kitchen Speaker", b"md=Nest Mini"]
+        txt_rdata = b"".join(bytes([len(x)]) + x for x in txt_items)
+        txt_rr = inst_name + struct.pack("!HHIH", 16, 1, 120, len(txt_rdata)) + txt_rdata
+
+        a_rdata = socket.inet_aton("192.168.100.77")
+        a_rr = host_name + struct.pack("!HHIH", 1, 1, 120, 4) + a_rdata
+
+        hosts, infos = parse_mdns_response(header + srv_rr + txt_rr + a_rr)
+        self.assertEqual(hosts.get("192.168.100.77"), "chromecast-kitchen.local")
+        self.assertEqual(infos.get("192.168.100.77"), "Kitchen Speaker (Nest Mini)")
+
 
 if __name__ == "__main__":
     unittest.main()
