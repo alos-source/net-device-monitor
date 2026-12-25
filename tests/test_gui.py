@@ -1051,6 +1051,19 @@ class TestGui(unittest.TestCase):
             # 4. Inline checkmark feedback on Copy button
             app._copy_to_clipboard("192.168.1.1", app.copy_ip_btn, "Copy")
             self.assertEqual(app.copy_ip_btn.cget("text"), "✓")
+
+            # 5. Switching Wi-Fi / adapters refreshes subnet selector and Local IP
+            app._on_local_network_detected(
+                "192.168.178.10", "192.168.178.0/24", ["192.168.178.0/24"]
+            )
+            self.assertEqual(app.subnet_var.get(), "192.168.178.0/24")
+            app._on_local_network_detected(
+                "10.20.30.5", "10.20.30.0/24", ["10.20.30.0/24"], silent_if_unchanged=True
+            )
+            self.assertEqual(app.local_ip, "10.20.30.5")
+            self.assertEqual(app.subnet_var.get(), "10.20.30.0/24")
+            self.assertIn("10.20.30.0/24", tuple(app.subnet_entry.cget("values")))
+            self.assertIn("10.20.30.5", app.status_var.get())
             app._on_close()
 
 

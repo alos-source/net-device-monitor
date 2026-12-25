@@ -73,6 +73,7 @@ class DevicesViewMixin:
             values=[self.default_subnet] if self.default_subnet else [],
             width=19,
             font=self.font_mono,
+            postcommand=self._on_subnet_dropdown_open,
         )
         self.subnet_entry.pack(side=tk.LEFT, padx=(0, 12))
         self.subnet_entry.bind("<Return>", lambda _e: self.start_network_scan())

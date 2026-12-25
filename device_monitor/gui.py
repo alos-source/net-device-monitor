@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import threading
+import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 import webbrowser
@@ -165,6 +166,9 @@ class DeviceMonitorApp(
 
         self.local_ip: str = ""
         self.default_subnet: str = self.db.settings.subnet
+        self._last_auto_subnet: str = ""
+        self._last_net_refresh: float = 0.0
+        self._net_detect_running: bool = False
 
         tk_ver = ""
         try:
@@ -188,6 +192,7 @@ class DeviceMonitorApp(
         self._build_ui()
         self._bind_keyboard_shortcuts()
         self.root.bind("<Configure>", self._on_root_configure)
+        self.root.bind("<FocusIn>", self._on_root_focus_in)
         self._switch_view("devices")
         self._refresh_device_table()
         self._refresh_history_table()
@@ -1012,20 +1017,44 @@ class DeviceMonitorApp(
     # Non-Blocking Startup Network Detection
     # ------------------------------------------------------------------
 
-    def _detect_local_network_async(self) -> None:
+    def _on_root_focus_in(self, event: tk.Event) -> None:
+        if event.widget is not self.root or self._closed:
+            return
+        if time.monotonic() - self._last_net_refresh >= 5.0:
+            self._detect_local_network_async(silent_if_unchanged=True)
+
+    def _on_subnet_dropdown_open(self) -> None:
+        if self._closed:
+            return
+        if time.monotonic() - self._last_net_refresh >= 2.0:
+            self._detect_local_network_async(silent_if_unchanged=True)
+
+    def _detect_local_network_async(self, silent_if_unchanged: bool = False) -> None:
+        if self._net_detect_running:
+            return
+        self._net_detect_running = True
+        self._last_net_refresh = time.monotonic()
+
         def worker() -> None:
-            local_ip, auto_subnet = detect_local_ip_and_subnet()
-            adapters = list_local_ipv4_adapters()
-            subnets: list[str] = []
-            for adapter in adapters:
-                s = adapter.get("subnet", "").strip()
-                if s and s not in subnets:
-                    subnets.append(s)
-            if auto_subnet and auto_subnet not in subnets:
-                subnets.insert(0, auto_subnet)
-            self._run_on_ui(
-                self._on_local_network_detected, local_ip, auto_subnet, subnets
-            )
+            try:
+                local_ip, auto_subnet = detect_local_ip_and_subnet()
+                adapters = list_local_ipv4_adapters()
+                subnets: list[str] = []
+                for adapter in adapters:
+                    s = adapter.get("subnet", "").strip()
+                    if s and s not in subnets:
+                        subnets.append(s)
+                if auto_subnet and auto_subnet not in subnets:
+                    subnets.insert(0, auto_subnet)
+                self._run_on_ui(
+                    self._on_local_network_detected,
+                    local_ip,
+                    auto_subnet,
+                    subnets,
+                    silent_if_unchanged,
+                )
+            finally:
+                self._net_detect_running = False
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1034,19 +1063,47 @@ class DeviceMonitorApp(
         local_ip: str,
         auto_subnet: str,
         detected_subnets: list[str] | None = None,
+        silent_if_unchanged: bool = False,
     ) -> None:
+        prev_local_ip = self.local_ip
+        prev_auto_subnet = self._last_auto_subnet
+        network_changed = (
+            bool(local_ip and local_ip != prev_local_ip)
+            or bool(auto_subnet and auto_subnet != prev_auto_subnet)
+        )
+
         self.local_ip = local_ip
+        if auto_subnet:
+            self._last_auto_subnet = auto_subnet
         if not self.default_subnet:
             self.default_subnet = auto_subnet
+
+        current = self.subnet_var.get().strip()
+        if auto_subnet and (
+            not current
+            or (
+                network_changed
+                and (
+                    self.db.temporary
+                    or not self.db.devices
+                    or (prev_auto_subnet and current == prev_auto_subnet)
+                )
+            )
+        ):
+            self.subnet_var.set(auto_subnet)
+            current = auto_subnet
+
         if detected_subnets:
-            current = self.subnet_var.get().strip()
             options = list(detected_subnets)
             if current and current not in options:
                 options.insert(0, current)
             self.subnet_entry.configure(values=options)
-        if not self.subnet_var.get().strip() and auto_subnet:
-            self.subnet_var.set(auto_subnet)
-        if not self._is_scanning and not self._is_rescanning:
+
+        if (
+            not self._is_scanning
+            and not self._is_rescanning
+            and (not silent_if_unchanged or network_changed)
+        ):
             matched_env = (
                 None
                 if self.db.temporary
