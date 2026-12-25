@@ -52,7 +52,11 @@ jobs:
           if ($p.ExitCode -ne 0) {
             throw "Executable smoke test failed with exit code $($p.ExitCode)"
           }
-          Get-Content -LiteralPath $tmpOut
+          $buildOutput = Get-Content -LiteralPath $tmpOut -Raw
+          Write-Host $buildOutput
+          if ($env:GITHUB_REF -like "refs/tags/v*" -and $buildOutput -match "-dirty") {
+            throw "Release build metadata is marked '-dirty'; refusing to publish dirty release."
+          }
           Remove-Item -LiteralPath $tmpOut -ErrorAction SilentlyContinue
           Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
 
