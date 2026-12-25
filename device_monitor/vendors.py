@@ -35,9 +35,16 @@ class MacVendorDirectory:
             if isinstance(raw_data, dict):
                 cleaned_map: dict[str, str] = {}
                 for raw_prefix, vendor_name in raw_data.items():
-                    hex_prefix = re.sub(r"[^0-9A-Fa-f]", "", str(raw_prefix)).upper()
-                    if len(hex_prefix) >= 6 and str(vendor_name).strip():
-                        cleaned_map[hex_prefix] = str(vendor_name).strip()
+                    vendor_str = str(vendor_name).strip()
+                    if not vendor_str:
+                        continue
+                    prefix_str = str(raw_prefix)
+                    if len(prefix_str) == 6 and prefix_str.isalnum():
+                        hex_prefix = prefix_str.upper()
+                    else:
+                        hex_prefix = re.sub(r"[^0-9A-Fa-f]", "", prefix_str).upper()
+                    if len(hex_prefix) >= 6:
+                        cleaned_map[hex_prefix] = vendor_str
                 self._prefixes = cleaned_map
                 self._mtime = current_mtime
         except Exception:
