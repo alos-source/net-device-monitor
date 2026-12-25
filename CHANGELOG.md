@@ -2,6 +2,22 @@
 
 All notable changes to **Network Device Monitor** are documented in this file.
 
+## [0.7.0] - 2026-12-25
+
+### Added
+- **Full IEEE OUI MAC Vendor Database (~40,788 Prefixes)**: Upgraded `mac_vendors.json` from ~80 curated entries to the full official IEEE OUI registry while preserving friendly overrides (`AVM GmbH (FRITZ!Box)`, `Synology Inc.`, `Oracle VirtualBox`, `Microsoft (Hyper-V)`, `Shelly`, `eQ-3`), plus a reusable PEP 723 updater script (`scripts/update_mac_vendors.py`).
+- **Extended LAN Discovery (mDNS, SSDP/UPnP, NetBIOS & HTTP `<title>`)**:
+  - Automatically resolves Windows/Samba hostnames via NetBIOS (`UDP 137`), Apple/Linux/AirPrint/Cast devices via mDNS (`UDP 5353`, RFC 6762 QU bit), smart TVs/routers via SSDP/UPnP (`UDP 1900`), and web UI titles on already-open ports.
+  - Displays discovered model/title details in **Device Details → Detected Info** (searchable via Filter and used as a display fallback for unnamed devices), with a per-environment **Extended Device Discovery** toggle in **Settings**.
+- **Default Gateway MAC Environment Fingerprinting**: Automatically learns each environment's router MAC from local OS ARP/ipconfig (0 packets, no Windows Location permission needed) to distinguish identical subnets (e.g. multiple `192.168.178.0/24` FRITZ!Box networks) and protect against cross-router mismatches.
+- **Live Wi-Fi / Adapter Refresh**: Automatically refreshes the `Subnet:` dropdown and `Local IP` when switching networks (on window focus and dropdown open).
+- **Smart Mobile Default for Randomized MACs**: Newly discovered unknown devices with IEEE Locally Administered / randomized MACs default to **Personal / Mobile** (manual overrides stay preserved).
+- **Automated VirusTotal Upload & Clean-Release CI Guard**: GitHub Release workflow automatically submits the portable ZIP to VirusTotal v3, embeds the SHA-256 and live VirusTotal report link in release notes, enforces `uv sync --locked`, and blocks `-dirty` tag releases.
+
+### Changed
+- **Quieter Single-Device Rescan**: Uses local `ipconfig /all` DHCP info instead of broadcasting `DHCPINFORM` to the entire subnet (~0.5 s faster, zero broadcast noise).
+- **Live Source Build Metadata**: Source checkouts always resolve live `pyproject.toml` version and Git commit instead of picking up a stale local `_build_info.py`.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added
