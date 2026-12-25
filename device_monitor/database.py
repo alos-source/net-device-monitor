@@ -260,17 +260,24 @@ def find_environment_for_subnet(
     target_subnet: str,
     base_dir: Path | None = None,
     exclude_env: str = "",
+    gateway_mac: str = "",
 ) -> str | None:
-    """Return the regular environment name whose saved subnet matches `target_subnet`, if any."""
+    """Return the regular environment matching `gateway_mac` (priority) or `target_subnet`."""
     raw = (target_subnet or "").strip()
-    if not raw:
-        return None
-    try:
-        target_net = ipaddress.IPv4Network(raw, strict=False)
-    except ValueError:
+    target_net: ipaddress.IPv4Network | None = None
+    if raw:
+        try:
+            target_net = ipaddress.IPv4Network(raw, strict=False)
+        except ValueError:
+            target_net = None
+
+    norm_gw_mac = normalize_mac(gateway_mac) if is_valid_mac(gateway_mac) else ""
+    if target_net is None and not norm_gw_mac:
         return None
 
     excluded_low = normalize_environment(exclude_env).lower() if exclude_env else ""
+    subnet_fallback: str | None = None
+
     for profile in load_environment_profiles(base_dir):
         env = profile["name"]
         if env.lower() == excluded_low:
@@ -283,12 +290,29 @@ def find_environment_for_subnet(
             if not isinstance(data, dict):
                 continue
             settings = data.get("settings", {})
-            saved_sub = str(settings.get("subnet", "")).strip() if isinstance(settings, dict) else ""
-            if saved_sub and ipaddress.IPv4Network(saved_sub, strict=False) == target_net:
-                return env
+            if not isinstance(settings, dict):
+                settings = {}
+            saved_gw = str(settings.get("gateway_mac", "")).strip()
+            saved_gw_norm = normalize_mac(saved_gw) if is_valid_mac(saved_gw) else ""
+
+            # 1. Exact Default Gateway MAC match (distinguishes identical subnets like 192.168.178.0/24)
+            if norm_gw_mac:
+                if saved_gw_norm and saved_gw_norm == norm_gw_mac:
+                    return env
+                raw_devices = data.get("devices")
+                if isinstance(raw_devices, dict) and norm_gw_mac in raw_devices:
+                    return env
+
+            # 2. Subnet fallback (skip if this environment is explicitly bound to a different router MAC)
+            if subnet_fallback is None and target_net is not None:
+                if norm_gw_mac and saved_gw_norm and saved_gw_norm != norm_gw_mac:
+                    continue
+                saved_sub = str(settings.get("subnet", "")).strip()
+                if saved_sub and ipaddress.IPv4Network(saved_sub, strict=False) == target_net:
+                    subnet_fallback = env
         except Exception:
             continue
-    return None
+    return subnet_fallback
 
 
 def load_known_devices_from_other_environments(

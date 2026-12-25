@@ -454,6 +454,74 @@ Ethernet adapter USB Lab NIC:
         self.assertEqual(hosts.get("192.168.100.77"), "chromecast-kitchen.local")
         self.assertEqual(infos.get("192.168.100.77"), "Kitchen Speaker (Nest Mini)")
 
+    def test_default_gateway_mac_parsing_and_identical_subnet_matching(self) -> None:
+        from device_monitor.database import (
+            DeviceDatabase,
+            find_environment_for_subnet,
+            get_db_path_for_environment,
+        )
+        from device_monitor.scanner import (
+            detect_default_gateway_mac,
+            parse_ipconfig_ipv4_adapters,
+        )
+
+        # Dual-stack German ipconfig output (IPv6 link-local gateway + IPv4 on continuation line)
+        sample_ipconfig = """
+Drahtlos-LAN-Adapter WLAN:
+   Physische Adresse . . . . . . . . : DC-46-28-31-83-6E
+   IPv4-Adresse  . . . . . . . . . . : 192.168.178.42(Bevorzugt)
+   Subnetzmaske  . . . . . . . . . . : 255.255.255.0
+   Standardgateway . . . . . . . . . : fe80::c225:06ff:fe11:2233%12
+                                       192.168.178.1
+"""
+        adapters = parse_ipconfig_ipv4_adapters(sample_ipconfig)
+        self.assertEqual(len(adapters), 1)
+        self.assertEqual(adapters[0]["gateway_ip"], "192.168.178.1")
+
+        gw_ip, gw_mac = detect_default_gateway_mac(
+            adapters=adapters,
+            arp_table={"192.168.178.1": "C0:25:06:11:22:33"},
+        )
+        self.assertEqual((gw_ip, gw_mac), ("192.168.178.1", "C0:25:06:11:22:33"))
+
+        # Two environments sharing identical 192.168.178.0/24 subnet, distinguished by gateway MAC
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            home_db = DeviceDatabase(get_db_path_for_environment("Home", base_dir=base))
+            home_db.settings.subnet = "192.168.178.0/24"
+            home_db.settings.gateway_mac = "C0:25:06:11:22:33"
+            home_db.save()
+
+            lab_db = DeviceDatabase(get_db_path_for_environment("Lab", base_dir=base))
+            lab_db.settings.subnet = "192.168.178.0/24"
+            lab_db.settings.gateway_mac = "9C:C7:A6:99:88:77"
+            lab_db.save()
+
+            self.assertEqual(
+                find_environment_for_subnet(
+                    "192.168.178.0/24",
+                    base_dir=base,
+                    gateway_mac="9C:C7:A6:99:88:77",
+                ),
+                "Lab",
+            )
+            self.assertEqual(
+                find_environment_for_subnet(
+                    "192.168.178.0/24",
+                    base_dir=base,
+                    gateway_mac="C0:25:06:11:22:33",
+                ),
+                "Home",
+            )
+            # Unknown router MAC on 192.168.178.0/24 must NOT falsely match Home or Lab
+            self.assertIsNone(
+                find_environment_for_subnet(
+                    "192.168.178.0/24",
+                    base_dir=base,
+                    gateway_mac="AA:BB:CC:DD:EE:FF",
+                )
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

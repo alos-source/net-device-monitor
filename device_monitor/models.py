@@ -192,6 +192,7 @@ class AppSettings:
     toast_notifications: bool = True
     notify_unsaved_devices: bool = True
     subnet: str = ""  # Empty means auto-detect local /24 subnet
+    gateway_mac: str = ""  # Optional default-gateway router MAC to distinguish identical subnets
     filter_saved_only: bool = False
     filter_online_only: bool = False
     filter_changed_only: bool = False
@@ -300,6 +301,7 @@ class AppSettings:
             toast_notifications=bool(data.get("toast_notifications", True)),
             notify_unsaved_devices=bool(data.get("notify_unsaved_devices", True)),
             subnet=str(data.get("subnet", "")).strip(),
+            gateway_mac=str(data.get("gateway_mac", "")).strip().upper(),
             filter_saved_only=bool(data.get("filter_saved_only", False)),
             filter_online_only=bool(data.get("filter_online_only", False)),
             filter_changed_only=bool(data.get("filter_changed_only", False)),

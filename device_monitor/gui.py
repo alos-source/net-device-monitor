@@ -57,6 +57,7 @@ from .models import (
 from .notifier import send_windows_toast
 from .scanner import (
     _ping_host,
+    detect_default_gateway_mac,
     detect_local_ip_and_subnet,
     get_ipconfig_dhcp_servers,
     list_local_ipv4_adapters,
@@ -166,6 +167,7 @@ class DeviceMonitorApp(
 
         self.local_ip: str = ""
         self.default_subnet: str = self.db.settings.subnet
+        self._current_gateway_mac: str = ""
         self._last_auto_subnet: str = ""
         self._last_net_refresh: float = 0.0
         self._net_detect_running: bool = False
@@ -1046,12 +1048,22 @@ class DeviceMonitorApp(
                         subnets.append(s)
                 if auto_subnet and auto_subnet not in subnets:
                     subnets.insert(0, auto_subnet)
+                target_net: ipaddress.IPv4Network | None = None
+                if auto_subnet:
+                    try:
+                        target_net = ipaddress.IPv4Network(auto_subnet, strict=False)
+                    except ValueError:
+                        target_net = None
+                _gw_ip, gw_mac = detect_default_gateway_mac(
+                    adapters=adapters, target_network=target_net
+                )
                 self._run_on_ui(
                     self._on_local_network_detected,
                     local_ip,
                     auto_subnet,
                     subnets,
                     silent_if_unchanged,
+                    gw_mac,
                 )
             finally:
                 self._net_detect_running = False
@@ -1064,15 +1076,21 @@ class DeviceMonitorApp(
         auto_subnet: str,
         detected_subnets: list[str] | None = None,
         silent_if_unchanged: bool = False,
+        gateway_mac: str = "",
     ) -> None:
         prev_local_ip = self.local_ip
         prev_auto_subnet = self._last_auto_subnet
+        prev_gw_mac = self._current_gateway_mac
+        norm_gw = normalize_mac(gateway_mac) if is_valid_mac(gateway_mac) else ""
         network_changed = (
             bool(local_ip and local_ip != prev_local_ip)
             or bool(auto_subnet and auto_subnet != prev_auto_subnet)
+            or bool(norm_gw and norm_gw != prev_gw_mac)
         )
 
         self.local_ip = local_ip
+        if norm_gw:
+            self._current_gateway_mac = norm_gw
         if auto_subnet:
             self._last_auto_subnet = auto_subnet
         if not self.default_subnet:
@@ -1111,6 +1129,7 @@ class DeviceMonitorApp(
                     auto_subnet,
                     base_dir=self._env_base_dir,
                     exclude_env=self._active_environment,
+                    gateway_mac=self._current_gateway_mac,
                 )
             )
             if matched_env:
@@ -1329,6 +1348,13 @@ class DeviceMonitorApp(
                 continue
         if not existing_ips:
             return (False, "")
+
+        # Catch identical-subnet collision across different physical routers via Default Gateway MAC
+        saved_gw = (self.db.settings.gateway_mac or "").strip().upper()
+        cur_gw = (self._current_gateway_mac or "").strip().upper()
+        if saved_gw and cur_gw and saved_gw != cur_gw:
+            return (True, f"Router {saved_gw}")
+
         if any(ip in target_net for ip in existing_ips):
             return (False, "")
 
@@ -1380,6 +1406,7 @@ class DeviceMonitorApp(
                     str(target_net),
                     base_dir=self._env_base_dir,
                     exclude_env=self._active_environment,
+                    gateway_mac=self._current_gateway_mac,
                 )
                 tip = (
                     self._t("dlg.mismatch_tip", subnet=subnet, env=matched_env)
@@ -1406,6 +1433,8 @@ class DeviceMonitorApp(
                     self.subnet_var.set(subnet)
 
         self.db.settings.subnet = subnet
+        if (not self.db.temporary) and self._current_gateway_mac:
+            self.db.settings.gateway_mac = self._current_gateway_mac
         self.db.save()
 
         self._is_scanning = True

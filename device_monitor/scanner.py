@@ -41,6 +41,11 @@ SUBNET_MASK_LINE_RE = re.compile(
     r"(?:Subnetzmaske|Subnet\s+Mask)[\s.]*:\s*(\d{1,3}(?:\.\d{1,3}){3})",
     re.IGNORECASE,
 )
+DEFAULT_GATEWAY_LABEL_RE = re.compile(
+    r"(?:Standardgateway|Default\s+Gateway)[\s.]*:(.*)",
+    re.IGNORECASE,
+)
+IPV4_TOKEN_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
 MAC_HYPHEN_RE = re.compile(r"\b([0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5})\b")
 VIRTUAL_ADAPTER_TOKENS = (
     "vethernet",
@@ -73,6 +78,19 @@ def parse_ipconfig_ipv4_adapters(output: str) -> list[dict[str, str]]:
     current_mac = ""
     current_ip = ""
     current_mask = ""
+    section_start_idx = 0
+    expect_gateway_cont = False
+
+    def _assign_gateway(gw_ip: str) -> None:
+        try:
+            ip_obj = ipaddress.IPv4Address(gw_ip)
+            if ip_obj.is_unspecified or ip_obj.is_loopback or ip_obj.is_multicast:
+                return
+        except ipaddress.AddressValueError:
+            return
+        for item in adapters[section_start_idx:]:
+            if not item.get("gateway_ip"):
+                item["gateway_ip"] = gw_ip
 
     def _flush() -> None:
         nonlocal current_ip, current_mask
@@ -102,6 +120,7 @@ def parse_ipconfig_ipv4_adapters(output: str) -> list[dict[str, str]]:
                 "netmask": mask,
                 "subnet": str(net),
                 "mac": current_mac,
+                "gateway_ip": "",
                 "is_virtual": "1" if is_virt else "0",
             }
         )
@@ -113,6 +132,26 @@ def parse_ipconfig_ipv4_adapters(output: str) -> list[dict[str, str]]:
             _flush()
             current_name = raw_line.strip().rstrip(":")
             current_mac = ""
+            section_start_idx = len(adapters)
+            expect_gateway_cont = False
+            continue
+        if expect_gateway_cont:
+            if ":" not in raw_line or re.match(r"^\s+[0-9a-fA-F:.]+$", raw_line):
+                gw_cont = IPV4_TOKEN_RE.search(raw_line)
+                if gw_cont:
+                    _assign_gateway(gw_cont.group(1))
+                    expect_gateway_cont = False
+                continue
+            expect_gateway_cont = False
+        gw_m = DEFAULT_GATEWAY_LABEL_RE.search(raw_line)
+        if gw_m:
+            _flush()
+            gw_ip_m = IPV4_TOKEN_RE.search(gw_m.group(1))
+            if gw_ip_m:
+                _assign_gateway(gw_ip_m.group(1))
+            else:
+                # Dual-stack IPv6 gateway on first line, IPv4 gateway may follow on next indented line
+                expect_gateway_cont = True
             continue
         mac_m = MAC_HYPHEN_RE.search(raw_line)
         if mac_m and not current_mac and is_valid_mac(mac_m.group(1)):
@@ -131,6 +170,38 @@ def parse_ipconfig_ipv4_adapters(output: str) -> list[dict[str, str]]:
     _flush()
     adapters.sort(key=lambda a: (a["is_virtual"] == "1", a["subnet"], a["ip"]))
     return adapters
+
+
+def detect_default_gateway_mac(
+    adapters: list[dict[str, str]] | None = None,
+    target_network: ipaddress.IPv4Network | None = None,
+    arp_table: dict[str, str] | None = None,
+) -> tuple[str, str]:
+    """Return `(gateway_ip, gateway_mac)` for the active default gateway using OS ARP cache (0 packets)."""
+    source_adapters = adapters if adapters is not None else list_local_ipv4_adapters()
+    gateway_candidates: list[str] = []
+    for adapter in source_adapters:
+        gw_ip = (adapter.get("gateway_ip") or "").strip()
+        if not gw_ip:
+            continue
+        if target_network is not None:
+            try:
+                if ipaddress.IPv4Address(gw_ip) not in target_network:
+                    continue
+            except ipaddress.AddressValueError:
+                continue
+        if gw_ip not in gateway_candidates:
+            gateway_candidates.append(gw_ip)
+
+    if not gateway_candidates:
+        return ("", "")
+
+    arp = arp_table if arp_table is not None else read_arp_table(target_network=None)
+    for gw_ip in gateway_candidates:
+        mac = arp.get(gw_ip, "")
+        if mac and is_valid_mac(mac):
+            return (gw_ip, normalize_mac(mac))
+    return (gateway_candidates[0], "")
 
 
 def list_local_ipv4_adapters() -> list[dict[str, str]]:
